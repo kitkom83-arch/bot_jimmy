@@ -778,8 +778,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
         {activeSection === 'features' && (
           <div className="space-y-6">
             <div>
-              <h3 className="text-sm font-bold text-slate-200 mb-1">🎛️ ตั้งค่า 4 ฟีเจอร์หลัก (Telegram Core Features)</h3>
-              <p className="text-[11px] text-gray-400">ปรับแต่งความสามารถพิเศษของบอทเพื่อโต้ตอบ คล่องตัว และเป็นมิตรกับผู้ใช้โดยไม่ต้องเขียนโปรแกรม</p>
+              <h3 className="text-sm font-bold text-slate-200 mb-1">🎛️ ตั้งค่า Telegram Native Features (source of truth)</h3>
+              <p className="text-[11px] text-gray-400">แยกชัดเจน: Slash Commands (setMyCommands), Reply Keyboard, Inline Buttons และ Bot Menu Button (setChatMenuButton)</p>
             </div>
 
             {/* 1. APIBot commands */}
@@ -788,7 +788,7 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                 <div className="flex items-center gap-2">
                   <div className="bg-indigo-500/10 p-1 rounded-lg text-indigo-400 font-mono text-xs font-bold w-6 h-6 flex items-center justify-center">/</div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-200">1. APIBot Commands (ระบบคำสั่งด่วน)</h4>
+                    <h4 className="text-xs font-bold text-slate-200">1. Slash Commands (setMyCommands)</h4>
                     <p className="text-[10px] text-gray-500">พิมพ์คำสั่งลัดขึ้นรูป "/" ในแอปพลิเคชัน Telegram</p>
                   </div>
                 </div>
@@ -872,7 +872,7 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                     <Globe className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-200">2. Bot Buttons (ปุ่มตอบโต้แบบกำหนดเอง)</h4>
+                    <h4 className="text-xs font-bold text-slate-200">2. Bot Buttons: Reply Keyboard vs Inline Buttons</h4>
                     <p className="text-[10px] text-gray-500">สร้างปุ่มฝังใต้ข้อความ (Inline) หรือปุ่มแผงคีย์บอร์ดด้านล่างห้องแชต (Reply Keyboard)</p>
                   </div>
                 </div>
@@ -1065,7 +1065,7 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                   <Menu className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-200">3. Bot Menu Button (ปุ่มเมนูข้างแชต)</h4>
+                  <h4 className="text-xs font-bold text-slate-200">3. Bot Menu Button (setChatMenuButton)</h4>
                   <p className="text-[10px] text-gray-500">กำหนดปุ่มเมนูด้านซ้ายของช่องป้อนข้อความแชตอย่างอิสระ</p>
                 </div>
               </div>
@@ -1602,6 +1602,36 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
             </div>
 
             <div className="space-y-5">
+              <div className="bg-[#111114] border border-white/5 rounded-2xl p-4 space-y-3">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-200">เชื่อมต่อช่องเป้าหมายสำหรับฟีเจอร์ Channel เท่านั้น</h4>
+                  <p className="text-[10px] text-gray-500 mt-1">ต้องตั้งค่าอย่างน้อย 1 ช่อง ก่อนทดสอบส่งโพสต์จริงจาก backend endpoint</p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 mb-1">Target Channel ID</label>
+                    <input
+                      type="text"
+                      className="w-full bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                      placeholder="เช่น -1001234567890"
+                      value={config.channelSettings.targetChannelId || ""}
+                      onChange={(e) => updateChannelSettings({ targetChannelId: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-400 mb-1">Target Channel Username</label>
+                    <input
+                      type="text"
+                      className="w-full bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                      placeholder="เช่น @jimmy_channel"
+                      value={config.channelSettings.targetChannelUsername || ""}
+                      onChange={(e) => updateChannelSettings({ targetChannelUsername: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-gray-400 mb-1.5">
                   เลือกรูปแบบข้อความ (Formatting Mode)
@@ -1659,6 +1689,11 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                 </div>
 
                 <div className="space-y-2.5">
+                  {!(config.channelSettings.targetChannelId || config.channelSettings.targetChannelUsername) && (
+                    <p className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-2">
+                      ยังไม่ได้ตั้ง target channel: scheduled posts จะยังไม่สามารถทดสอบส่งจริงได้
+                    </p>
+                  )}
                   {config.channelSettings.scheduledPosts.map((post) => (
                     <div key={post.id} className="flex gap-2 bg-[#111114] p-2.5 rounded-xl border border-white/5 items-start animate-none">
                       <div className="flex-1 space-y-2.5">

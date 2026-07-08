@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-function startRealBotConfigAutoSync() {
+function startDraftConfigAutoSync() {
   if (typeof window === 'undefined') return;
 
   let lastSyncedConfig = '';
@@ -37,8 +37,8 @@ function startRealBotConfigAutoSync() {
       const bots = JSON.parse(rawBots);
       if (!Array.isArray(bots) || bots.length === 0) return null;
 
-      // Current app keeps the selected bot in React state only, so the real bot uses bot #1 as the published/live bot.
-      // This keeps the live Telegram bot stable and avoids accidentally publishing a test bot.
+      // Current app keeps the selected bot in React state only.
+      // Auto-sync writes draft config for preview only; Telegram native publish is manual.
       return sanitizeBotConfig(bots[0]);
     } catch (error) {
       console.warn('Real bot config auto-sync read failed:', error);
@@ -62,8 +62,8 @@ function startRealBotConfigAutoSync() {
 
       if (response.ok) {
         lastSyncedConfig = serialized;
-        window.localStorage.setItem('jimmy_bot_last_real_sync_at', new Date().toISOString());
-        window.localStorage.setItem('jimmy_bot_last_real_sync_name', config.name || 'บอทไม่มีชื่อ');
+        window.localStorage.setItem('jimmy_bot_last_draft_sync_at', new Date().toISOString());
+        window.localStorage.setItem('jimmy_bot_last_draft_sync_name', config.name || 'บอทไม่มีชื่อ');
       }
     } catch (error) {
       console.warn('Real bot config auto-sync failed:', error);
@@ -78,7 +78,7 @@ function startRealBotConfigAutoSync() {
   // Initial sync after login data/bot list is available.
   window.setTimeout(syncNow, 1200);
 
-  // Keep syncing while the dashboard is open. This makes GUI changes control the real Telegram bot.
+  // Keep syncing while the dashboard is open to maintain backend draft state.
   window.setInterval(syncNow, 2500);
 
   // Also sync quickly after common edit events.
@@ -88,7 +88,7 @@ function startRealBotConfigAutoSync() {
   window.addEventListener('storage', scheduleSync);
 }
 
-startRealBotConfigAutoSync();
+startDraftConfigAutoSync();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

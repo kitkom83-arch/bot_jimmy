@@ -86,6 +86,8 @@ export interface BotConfig {
     autoSignature: boolean;
     autoSignatureText: string;
     enableFormatting: 'HTML' | 'MarkdownV2' | 'None';
+    targetChannelId?: string;
+    targetChannelUsername?: string;
     scheduledPosts: Array<{
       id: string;
       time: string; // HH:MM
@@ -186,4 +188,3 @@ export interface UserAccount {
   referralsCount?: number;
   referredBy?: string;
 }
-

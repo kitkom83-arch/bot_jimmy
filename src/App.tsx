@@ -95,6 +95,8 @@ const defaultBotConfig: BotConfig = {
     autoSignature: true,
     autoSignatureText: "📢 ช่องประชาสัมพันธ์อย่างเป็นทางการ | ติดต่อโฆษณาที่ @AdminSupport",
     enableFormatting: "None",
+    targetChannelId: "",
+    targetChannelUsername: "",
     scheduledPosts: [
       { id: "post-1", time: "09:00", content: "☀️ อรุณสวัสดิ์ยามเช้า! อัปเดตยอดสั่งซื้อรอบเช้าพร้อมจัดส่งสินค้าให้ลูกค้าเรียบร้อยแล้ว เตรียมรอรับเลขแทร็กได้บ่ายนี้ครับ" },
       { id: "post-2", time: "18:00", content: "📢 ประกาศ: เปิดตัวสินค้าคอลเลกชันพิเศษจำนวนจำกัดช่วงค่ำนี้ ห้ามพลาดกดกระดิ่งติดตามแชนแนลไว้เลย!" }
@@ -134,6 +136,19 @@ const defaultBotConfig: BotConfig = {
     }
   ]
 };
+
+function sanitizePublishConfig(bot: BotConfig): BotConfig {
+  return {
+    ...bot,
+    token: "",
+    externalApis: {
+      ...bot.externalApis,
+      apiAuthToken: "",
+      geminiApiKey: "",
+      openaiApiKey: ""
+    }
+  };
+}
 
 export default function App() {
   // 👥 Users Membership Management State
@@ -340,6 +355,66 @@ export default function App() {
   };
 
   const activeBot = bots[activeBotIndex] || bots[0] || defaultBotConfig;
+  const [liveConfigData, setLiveConfigData] = useState<any | null>(null);
+  const [publishResult, setPublishResult] = useState<any | null>(null);
+  const [publishError, setPublishError] = useState<string>("");
+  const [isPublishing, setIsPublishing] = useState<boolean>(false);
+  const [isLoadingLiveConfig, setIsLoadingLiveConfig] = useState<boolean>(false);
+  const [showLiveConfigPanel, setShowLiveConfigPanel] = useState<boolean>(false);
+
+  const loadLiveConfig = async () => {
+    setIsLoadingLiveConfig(true);
+    try {
+      const response = await fetch("/api/telegram/live-config");
+      const data = await response.json();
+      setLiveConfigData(data);
+      if (data?.telegramStatus?.hasBotToken === false) {
+        setPublishError("Telegram Bot ยังไม่พร้อม: ยังไม่ได้ตั้ง BOT_TOKEN");
+      }
+    } catch (error: any) {
+      setPublishError(error?.message || "โหลด Live Config ไม่สำเร็จ");
+    } finally {
+      setIsLoadingLiveConfig(false);
+    }
+  };
+
+  const handlePublishToTelegram = async () => {
+    setIsPublishing(true);
+    setPublishError("");
+    try {
+      const response = await fetch("/api/telegram/publish-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: sanitizePublishConfig(activeBot) })
+      });
+      const data = await response.json();
+      setPublishResult(data);
+      if (!response.ok || data?.ok === false) {
+        setPublishError(data?.error || "เผยแพร่ไม่สำเร็จ");
+      } else {
+        setShowLiveConfigPanel(false);
+      }
+      await loadLiveConfig();
+    } catch (error: any) {
+      setPublishError(error?.message || "เผยแพร่ไม่สำเร็จ");
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser) return;
+    loadLiveConfig();
+  }, [currentUser]);
+
+  const hasBotToken = liveConfigData?.telegramStatus?.hasBotToken !== false;
+  const isPublished = Boolean(liveConfigData?.liveMap?.lastPublishedAt);
+  const hasBackendError = Boolean(publishError);
+  const telegramStatusLabel = !hasBotToken || hasBackendError
+    ? "Telegram Bot ยังไม่พร้อม"
+    : isPublished
+      ? "Telegram Real Bot Connected"
+      : "ยังไม่ได้เผยแพร่ config ไป Telegram";
 
   const saveBotsToLocalStorage = (newBots: BotConfig[]) => {
     if (!currentUser) return;
@@ -529,9 +604,15 @@ export default function App() {
               )}
             </button>
 
-            <div className="hidden md:flex items-center gap-1.5 text-[11px] text-gray-400 font-bold bg-white/5 border border-white/5 px-3 py-1.5 rounded-xl">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>เชื่อมระบบออฟไลน์จำลอง</span>
+            <div className={`hidden md:flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-xl border ${
+              !hasBotToken || hasBackendError
+                ? "text-rose-300 bg-rose-500/10 border-rose-500/20"
+                : isPublished
+                  ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/20"
+                  : "text-amber-300 bg-amber-500/10 border-amber-500/20"
+            }`}>
+              <span className={`w-2 h-2 rounded-full ${!hasBotToken || hasBackendError ? "bg-rose-500" : isPublished ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`}></span>
+              <span>{telegramStatusLabel}</span>
             </div>
           </div>
         </div>
@@ -839,21 +920,72 @@ export default function App() {
         <div className="w-full">
           {activeTab === 'config' ? (
             <div className="bg-[#111114] border border-white/5 rounded-2xl p-4 sm:p-6 shadow-xl shadow-black/30">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 border-b border-white/5 pb-4 gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 border-b border-white/5 pb-4 gap-3">
                 <div className="space-y-0.5">
                   <h2 className="text-sm sm:text-base font-extrabold text-slate-100 flex items-center gap-2">
                     ⚙️ จัดการการตั้งค่าผ่านเมนู GUI
                   </h2>
                   <p className="text-[11px] text-gray-400">แก้ไขข้อมูลปุ่ม คีย์บอร์ด บุคลิกบอท และข้อมูลระบบกลุ่ม</p>
                 </div>
-                <span className="text-[11px] text-indigo-400 font-bold bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 rounded-md self-start sm:self-center">
-                  บันทึกอัตโนมัติลงเครื่องจำลอง
-                </span>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                  <span className="text-[11px] text-indigo-300 font-bold bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 rounded-md">
+                    บันทึกอัตโนมัติเป็น Draft Preview
+                  </span>
+                  <button
+                    onClick={handlePublishToTelegram}
+                    disabled={isPublishing}
+                    className="text-[11px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 text-emerald-300 border border-emerald-500/30 px-3 py-1 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {isPublishing ? "กำลังเผยแพร่..." : "เผยแพร่ไป Telegram จริง"}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await loadLiveConfig();
+                      setShowLiveConfigPanel(prev => !prev);
+                    }}
+                    disabled={isLoadingLiveConfig}
+                    className="text-[11px] font-bold bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-60 text-cyan-300 border border-cyan-500/20 px-3 py-1 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {isLoadingLiveConfig ? "กำลังโหลด..." : "ดู Live Config"}
+                  </button>
+                </div>
               </div>
+              {publishError && (
+                <div className="mb-4 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
+                  {publishError}
+                </div>
+              )}
+              {publishResult?.ok && (
+                <div className="mb-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-3 space-y-1.5 text-[11px]">
+                  <p className="text-emerald-300 font-bold">เผยแพร่สำเร็จ: {publishResult?.publishedConfigName}</p>
+                  <p className="text-gray-300">Published at: {publishResult?.publishedAt || "-"}</p>
+                  <p className="text-gray-300">Commands: {publishResult?.liveMap?.commands?.length || 0}</p>
+                  <p className="text-gray-300">Reply keyboard buttons: {publishResult?.liveMap?.replyKeyboardButtons?.length || 0}</p>
+                  <p className="text-gray-300">Inline buttons: {publishResult?.liveMap?.inlineButtons?.length || 0}</p>
+                  <p className="text-gray-300">Menu button: {publishResult?.liveMap?.menuButton?.type || "default"}</p>
+                  <p className="text-gray-300">
+                    Webhook URL: {publishResult?.telegram?.webhookInfo?.result?.url || liveConfigData?.telegramStatus?.webhookInfo?.url || "-"}
+                  </p>
+                </div>
+              )}
+              {showLiveConfigPanel && liveConfigData && (
+                <div className="mb-4 bg-cyan-500/5 border border-cyan-500/20 rounded-xl p-3 space-y-1.5 text-[11px]">
+                  <p className="text-cyan-300 font-bold">Live Config Summary</p>
+                  <p className="text-gray-300">Bot name: {liveConfigData?.liveMap?.botName || "-"}</p>
+                  <p className="text-gray-300">Welcome message: {liveConfigData?.liveMap?.welcomeMessage || "-"}</p>
+                  <p className="text-gray-300">Last published: {liveConfigData?.liveMap?.lastPublishedAt || "ยังไม่เคยเผยแพร่"}</p>
+                  <pre className="bg-black/30 border border-white/5 rounded-lg p-2 overflow-auto max-h-56 text-[10px] text-slate-300 whitespace-pre-wrap">
+                    {JSON.stringify(liveConfigData?.liveMap || {}, null, 2)}
+                  </pre>
+                </div>
+              )}
               <ConfigForm config={activeBot} onChange={handleUpdateActiveBot} />
             </div>
           ) : activeTab === 'simulator' ? (
             <div className="w-full animate-fadeIn">
+              <div className="mb-3 bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-semibold rounded-xl px-3 py-2">
+                นี่คือ Preview เท่านั้น ต้องกดเผยแพร่ไป Telegram จริงเพื่อให้บอทตัวจริงเปลี่ยนตาม
+              </div>
               <TelegramSimulator config={activeBot} />
             </div>
           ) : activeTab === 'parser' ? (

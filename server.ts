@@ -49,6 +49,8 @@ type BotConfig = {
     autoSignature: boolean;
     autoSignatureText: string;
     enableFormatting: "HTML" | "MarkdownV2" | "None";
+    targetChannelId?: string;
+    targetChannelUsername?: string;
     scheduledPosts: Array<{ id: string; time: string; content: string; imageUrl?: string }>;
   };
   adminPermissions: {
@@ -129,6 +131,8 @@ const DEFAULT_BOT_CONFIG: BotConfig = {
     autoSignature: true,
     autoSignatureText: "📢 โพสต์โดย Jimmy_bot",
     enableFormatting: "None",
+    targetChannelId: "",
+    targetChannelUsername: "",
     scheduledPosts: []
   },
   adminPermissions: {
@@ -153,7 +157,11 @@ const DEFAULT_BOT_CONFIG: BotConfig = {
   mediaLibrary: []
 };
 
-let activeBotConfig: BotConfig = { ...DEFAULT_BOT_CONFIG };
+let draftBotConfig: BotConfig = normalizeConfig(DEFAULT_BOT_CONFIG);
+let activeBotConfig: BotConfig = normalizeConfig(DEFAULT_BOT_CONFIG);
+let lastDraftSyncAt: string | null = null;
+let lastPublishedAt: string | null = null;
+let lastPublishedConfigName: string | null = null;
 const groupWarnings = new Map<string, number>();
 
 function safeString(value: any, fallback = "") {
@@ -164,8 +172,22 @@ function normalizeCommand(command: string) {
   return safeString(command).replace(/^\//, "").trim().toLowerCase();
 }
 
+function normalizeChannelUsername(username: string) {
+  const clean = safeString(username).trim().replace(/^@+/, "");
+  return clean ? `@${clean}` : "";
+}
+
 function stripTokenFromConfig(config: BotConfig): BotConfig {
-  return { ...config, token: "" };
+  return {
+    ...config,
+    token: "",
+    externalApis: {
+      ...(config.externalApis || {}),
+      apiAuthToken: "",
+      geminiApiKey: "",
+      openaiApiKey: ""
+    }
+  };
 }
 
 function normalizeConfig(input: any): BotConfig {
@@ -180,6 +202,15 @@ function normalizeConfig(input: any): BotConfig {
       keyboards: Array.isArray(input?.botSettings?.keyboards) ? input.botSettings.keyboards : base.botSettings.keyboards,
       autoReplies: Array.isArray(input?.botSettings?.autoReplies) ? input.botSettings.autoReplies : base.botSettings.autoReplies
     },
+    botCommands: Array.isArray(input?.botCommands) ? input.botCommands : base.botCommands,
+    botButtons: {
+      inlineButtons: Array.isArray(input?.botButtons?.inlineButtons) ? input.botButtons.inlineButtons : base.botButtons?.inlineButtons || [],
+      replyKeyboard: Array.isArray(input?.botButtons?.replyKeyboard) ? input.botButtons.replyKeyboard : base.botButtons?.replyKeyboard || []
+    },
+    botMenuButton: {
+      ...(base.botMenuButton || { type: "commands", text: "", url: "" }),
+      ...((input && input.botMenuButton) || {})
+    },
     groupSettings: {
       ...base.groupSettings,
       ...((input && input.groupSettings) || {}),
@@ -189,6 +220,8 @@ function normalizeConfig(input: any): BotConfig {
     channelSettings: {
       ...base.channelSettings,
       ...((input && input.channelSettings) || {}),
+      targetChannelId: safeString(input?.channelSettings?.targetChannelId, base.channelSettings.targetChannelId || ""),
+      targetChannelUsername: safeString(input?.channelSettings?.targetChannelUsername, base.channelSettings.targetChannelUsername || ""),
       scheduledPosts: Array.isArray(input?.channelSettings?.scheduledPosts) ? input.channelSettings.scheduledPosts : base.channelSettings.scheduledPosts
     },
     adminPermissions: { ...base.adminPermissions, ...((input && input.adminPermissions) || {}) },
@@ -198,29 +231,145 @@ function normalizeConfig(input: any): BotConfig {
   return stripTokenFromConfig(next);
 }
 
-function makeReplyKeyboard(config: BotConfig) {
-  const labels = [
-    ...(config.botSettings.keyboards || []).map((item) => item.text),
-    ...((config.botButtons?.replyKeyboard || []).map((item) => item.text))
-  ].filter(Boolean);
+function buildReplyKeyboard(config: BotConfig) {
+  const fromLegacy = (config.botSettings.keyboards || []).map((item) => ({
+    text: safeString(item.text),
+    reply: safeString(item.response),
+    source: "botSettings.keyboards" as const
+  }));
+  const fromReplyKeyboard = (config.botButtons?.replyKeyboard || []).map((item) => ({
+    text: safeString(item.text),
+    reply: safeString(item.reply),
+    source: "botButtons.replyKeyboard" as const
+  }));
 
-  if (!labels.length) return undefined;
+  const buttons = [...fromLegacy, ...fromReplyKeyboard].filter((item) => item.text);
+
+  if (!buttons.length) {
+    return { buttons: [], replyMarkup: undefined };
+  }
+
   return {
-    keyboard: labels.map((text) => [{ text }]),
-    resize_keyboard: true,
-    one_time_keyboard: false
+    buttons,
+    replyMarkup: {
+      keyboard: buttons.map((item) => [{ text: item.text }]),
+      resize_keyboard: true,
+      one_time_keyboard: false
+    }
   };
 }
 
-function makeInlineKeyboard(config: BotConfig) {
-  const buttons = config.botButtons?.inlineButtons || [];
-  if (!buttons.length) return undefined;
+function buildInlineKeyboard(config: BotConfig) {
+  const sourceButtons = config.botButtons?.inlineButtons || [];
+  const buttons = sourceButtons
+    .map((button, index) => {
+      const text = safeString(button.text);
+      const url = safeString(button.url);
+      const reply = safeString(button.reply);
+      if (!text) return null;
+      if (url) return { text, url, reply: "", callbackData: "" };
+      if (reply) return { text, url: "", reply, callbackData: `live_inline:${index}` };
+      return null;
+    })
+    .filter(Boolean) as Array<{ text: string; url: string; reply: string; callbackData: string }>;
+
+  if (!buttons.length) {
+    return { buttons: [], replyMarkup: undefined };
+  }
+
   return {
-    inline_keyboard: buttons.map((button, index) => [
-      button.url
-        ? { text: button.text, url: button.url }
-        : { text: button.text, callback_data: `reply:${index}` }
-    ])
+    buttons,
+    replyMarkup: {
+      inline_keyboard: buttons.map((button) => [
+        button.url
+          ? { text: button.text, url: button.url }
+          : { text: button.text, callback_data: button.callbackData }
+      ])
+    }
+  };
+}
+
+function buildCommands(config: BotConfig) {
+  const rawCommands = Array.isArray(config.botCommands) ? config.botCommands : [];
+  const mapped = rawCommands
+    .map((cmd) => {
+      const command = normalizeCommand(cmd.command);
+      const description = safeString(cmd.description).trim();
+      if (!/^[a-z0-9_]{1,32}$/.test(command) || !description) return null;
+      return {
+        command,
+        description: description.slice(0, 256),
+        reply: safeString(cmd.reply)
+      };
+    })
+    .filter(Boolean) as Array<{ command: string; description: string; reply: string }>;
+
+  return mapped.slice(0, 100);
+}
+
+function buildMenuButton(config: BotConfig) {
+  const menu = config.botMenuButton;
+  if (!menu) return { type: "commands" as const };
+
+  if (menu.type === "default") return { type: "default" as const };
+  if (menu.type === "commands") return { type: "commands" as const };
+
+  const text = safeString(menu.text).trim();
+  const url = safeString(menu.url).trim();
+  if (!text || !url) return { type: "commands" as const };
+  return {
+    type: "web_app" as const,
+    text,
+    web_app: { url }
+  };
+}
+
+function buildChannelFeatures(config: BotConfig) {
+  const targetChannelId = safeString(config.channelSettings?.targetChannelId).trim();
+  const targetChannelUsername = normalizeChannelUsername(config.channelSettings?.targetChannelUsername || "");
+  const hasTarget = Boolean(targetChannelId || targetChannelUsername);
+  return {
+    targetChannelId,
+    targetChannelUsername,
+    scheduledPostsCount: config.channelSettings?.scheduledPosts?.length || 0,
+    autoSignature: config.channelSettings?.autoSignature || false,
+    status: hasTarget ? "connected" : "not_connected",
+    reason: hasTarget ? "" : "ยังไม่ได้ตั้ง target channel"
+  };
+}
+
+function buildLiveMap(config: BotConfig) {
+  const commandEntries = buildCommands(config);
+  const replyKeyboard = buildReplyKeyboard(config);
+  const inlineKeyboard = buildInlineKeyboard(config);
+  const channelFeatures = buildChannelFeatures(config);
+
+  return {
+    botName: safeString(config.name),
+    commands: commandEntries.map((cmd) => ({
+      command: `/${cmd.command}`,
+      description: cmd.description
+    })),
+    replyKeyboardButtons: replyKeyboard.buttons.map((btn) => ({
+      text: btn.text,
+      source: btn.source
+    })),
+    inlineButtons: inlineKeyboard.buttons.map((btn) => ({
+      text: btn.text,
+      type: btn.url ? "url" : "callback",
+      url: btn.url || undefined,
+      callbackData: btn.callbackData || undefined
+    })),
+    menuButton: buildMenuButton(config),
+    groupFeatures: {
+      welcomeNewMember: config.groupSettings.welcomeNewMember,
+      antiSpam: config.groupSettings.antiSpam,
+      customCommands: (config.groupSettings.customCommands || []).map((cmd) => ({
+        command: `/${normalizeCommand(cmd.command)}`,
+        reply: safeString(cmd.reply)
+      }))
+    },
+    channelFeatures
   };
 }
 
@@ -262,6 +411,9 @@ async function sendMessage(chatId: number | string, text: string, options: Recor
 async function sendPhotoOrText(chatId: number | string, text: string, imageUrl?: string, options: Record<string, any> = {}) {
   const isHttpImage = typeof imageUrl === "string" && /^https?:\/\//i.test(imageUrl);
   if (!isHttpImage) {
+    if (typeof imageUrl === "string" && /^data:/i.test(imageUrl)) {
+      console.info("Skipped sendPhoto because Telegram requires public image URL (https) instead of data URL");
+    }
     return sendMessage(chatId, text, options);
   }
   return telegramApi("sendPhoto", {
@@ -272,40 +424,54 @@ async function sendPhotoOrText(chatId: number | string, text: string, imageUrl?:
   });
 }
 
-function findReplyForText(text: string, config: BotConfig) {
-  const cleanText = text.trim();
-  const lowerText = cleanText.toLowerCase();
-
-  const keyboardMatch = [
-    ...(config.botSettings.keyboards || []).map((item) => ({ text: item.text, reply: item.response })),
-    ...((config.botButtons?.replyKeyboard || []).map((item) => ({ text: item.text, reply: item.reply })))
-  ].find((item) => item.text.toLowerCase() === lowerText);
-
-  if (keyboardMatch) return { text: keyboardMatch.reply, imageUrl: undefined };
-
-  if (cleanText.startsWith("/")) {
-    const commandName = normalizeCommand(cleanText.split(/\s+/)[0]);
-    const botCommand = (config.botCommands || []).find((cmd) => normalizeCommand(cmd.command) === commandName);
-    if (botCommand) return { text: botCommand.reply, imageUrl: undefined };
-
-    const customCommand = (config.groupSettings.customCommands || []).find((cmd) => normalizeCommand(cmd.command) === commandName);
-    if (customCommand) return { text: customCommand.reply, imageUrl: undefined };
-
-    if (commandName === "help") {
-      const commands = ["/start", "/help", ...(config.groupSettings.customCommands || []).map((cmd) => `/${normalizeCommand(cmd.command)}`)];
-      return { text: `คำสั่งที่ใช้ได้:\n${Array.from(new Set(commands)).join("\n")}`, imageUrl: undefined };
-    }
+async function telegramApiSafe(method: string, payload?: Record<string, any>) {
+  try {
+    const data = await telegramApi(method, payload);
+    return { ok: true as const, result: data.result ?? data };
+  } catch (err: any) {
+    return { ok: false as const, error: err.message || `Telegram API ${method} failed` };
   }
+}
 
-  const autoReply = (config.botSettings.autoReplies || []).find((item) => {
+function findReplyKeyboardMatch(text: string, config: BotConfig) {
+  const lookup = text.trim().toLowerCase();
+  if (!lookup) return null;
+  const keyboard = buildReplyKeyboard(config).buttons;
+  return keyboard.find((item) => item.text.toLowerCase() === lookup) || null;
+}
+
+function findAutoReply(text: string, config: BotConfig) {
+  const lookup = text.toLowerCase();
+  return (config.botSettings.autoReplies || []).find((item) => {
     const keyword = safeString(item.keyword).toLowerCase().trim();
-    return keyword && lowerText.includes(keyword);
-  });
+    return keyword && lookup.includes(keyword);
+  }) || null;
+}
 
-  if (autoReply) return { text: autoReply.reply, imageUrl: autoReply.imageUrl };
+function findBotCommand(commandName: string, config: BotConfig) {
+  const commands = Array.isArray(config.botCommands) ? config.botCommands : [];
+  return commands.find((cmd) => normalizeCommand(cmd.command) === commandName) || null;
+}
 
-  if (config.botSettings.enableAiAssistant) return { text: mockChat(cleanText, config), imageUrl: undefined };
-  return { text: "ยังไม่มีคำตอบสำหรับข้อความนี้ครับ ลองตั้งค่า Keyword Reply หรือเปิด AI Assistant ในหน้า GUI ได้เลย", imageUrl: undefined };
+function findGroupCommand(commandName: string, config: BotConfig) {
+  const commands = Array.isArray(config.groupSettings.customCommands) ? config.groupSettings.customCommands : [];
+  return commands.find((cmd) => normalizeCommand(cmd.command) === commandName) || null;
+}
+
+function resolveChannelTarget(config: BotConfig) {
+  const targetChannelId = safeString(config.channelSettings?.targetChannelId).trim();
+  const targetChannelUsername = normalizeChannelUsername(config.channelSettings?.targetChannelUsername || "");
+  if (targetChannelId) return targetChannelId;
+  if (targetChannelUsername) return targetChannelUsername;
+  return "";
+}
+
+function buildChannelPostText(config: BotConfig, postContent: string) {
+  const content = safeString(postContent).trim();
+  if (config.channelSettings.autoSignature && safeString(config.channelSettings.autoSignatureText).trim()) {
+    return `${content}\n\n${safeString(config.channelSettings.autoSignatureText).trim()}`;
+  }
+  return content;
 }
 
 async function handleTelegramMessage(message: any) {
@@ -315,7 +481,7 @@ async function handleTelegramMessage(message: any) {
   const text = safeString(message?.text);
   if (!chatId) return;
 
-  if (Array.isArray(message?.new_chat_members) && config.groupSettings.welcomeNewMember) {
+  if ((chatType === "group" || chatType === "supergroup") && Array.isArray(message?.new_chat_members) && config.groupSettings.welcomeNewMember) {
     for (const member of message.new_chat_members) {
       const name = [member.first_name, member.last_name].filter(Boolean).join(" ") || "สมาชิกใหม่";
       await sendMessage(chatId, config.groupSettings.welcomeMessage.replace("{name}", name));
@@ -336,6 +502,8 @@ async function handleTelegramMessage(message: any) {
   if (isGroup && config.privacySettings.groupPrivacyMode && !isCommand) {
     return;
   }
+
+  const replyKeyboard = buildReplyKeyboard(config);
 
   if (isGroup) {
     let violation = "";
@@ -372,17 +540,63 @@ async function handleTelegramMessage(message: any) {
     }
   }
 
-  if (text.trim() === "/start") {
-    await sendMessage(chatId, config.botSettings.welcomeMessage, { reply_markup: makeReplyKeyboard(config) });
-    const inlineKeyboard = makeInlineKeyboard(config);
-    if (inlineKeyboard) {
-      await sendMessage(chatId, "เมนูเพิ่มเติม:", { reply_markup: inlineKeyboard });
+  if (isCommand) {
+    const commandName = normalizeCommand(text.trim().split(/\s+/)[0]);
+
+    if (commandName === "start") {
+      await sendMessage(chatId, config.botSettings.welcomeMessage, { reply_markup: replyKeyboard.replyMarkup });
+      const inlineKeyboard = buildInlineKeyboard(config);
+      if (inlineKeyboard.replyMarkup) {
+        await sendMessage(chatId, "เมนูใต้ข้อความ:", { reply_markup: inlineKeyboard.replyMarkup });
+      }
+      return;
     }
+
+    const botCommand = findBotCommand(commandName, config);
+    if (botCommand) {
+      await sendMessage(chatId, safeString(botCommand.reply), { reply_markup: replyKeyboard.replyMarkup });
+      return;
+    }
+
+    if (isGroup) {
+      if (commandName === "rules") {
+        const rulesCommand = findGroupCommand("rules", config);
+        const rulesReply = safeString(rulesCommand?.reply || config.groupSettings.rulesAnnouncement || "ยังไม่ได้ตั้งค่ากฎกลุ่ม");
+        await sendMessage(chatId, rulesReply);
+        return;
+      }
+
+      const groupCommand = findGroupCommand(commandName, config);
+      if (groupCommand) {
+        await sendMessage(chatId, safeString(groupCommand.reply));
+        return;
+      }
+    }
+
+    await sendMessage(chatId, "ยังไม่มีคำสั่งนี้ใน Live Config ครับ กรุณา publish จากหน้าเว็บอีกครั้ง");
     return;
   }
 
-  const reply = findReplyForText(text, config);
-  await sendPhotoOrText(chatId, reply.text, reply.imageUrl, { reply_markup: makeReplyKeyboard(config) });
+  const keyboardMatch = findReplyKeyboardMatch(text, config);
+  if (keyboardMatch) {
+    await sendMessage(chatId, keyboardMatch.reply || "รับคำสั่งจากปุ่มแล้วครับ", { reply_markup: replyKeyboard.replyMarkup });
+    return;
+  }
+
+  const autoReply = findAutoReply(text, config);
+  if (autoReply) {
+    await sendPhotoOrText(chatId, safeString(autoReply.reply), autoReply.imageUrl, { reply_markup: replyKeyboard.replyMarkup });
+    return;
+  }
+
+  if (config.botSettings.enableAiAssistant) {
+    await sendMessage(chatId, mockChat(text.trim(), config), { reply_markup: replyKeyboard.replyMarkup });
+    return;
+  }
+
+  await sendMessage(chatId, "ยังไม่มีคำตอบสำหรับข้อความนี้ครับ ลองตั้งค่า Keyword Reply หรือเปิด AI Assistant ในหน้า GUI ได้เลย", {
+    reply_markup: replyKeyboard.replyMarkup
+  });
 }
 
 async function handleTelegramCallback(callbackQuery: any) {
@@ -391,15 +605,18 @@ async function handleTelegramCallback(callbackQuery: any) {
   const callbackId = callbackQuery?.id;
   if (!chatId) return;
 
-  if (callbackId) {
-    telegramApi("answerCallbackQuery", { callback_query_id: callbackId }).catch(() => {});
-  }
-
-  if (data.startsWith("reply:")) {
-    const index = Number(data.replace("reply:", ""));
+  if (data.startsWith("live_inline:")) {
+    const index = Number(data.replace("live_inline:", ""));
     const button = activeBotConfig.botButtons?.inlineButtons?.[index];
     if (button?.reply) {
-      await sendMessage(chatId, button.reply, { reply_markup: makeReplyKeyboard(activeBotConfig) });
+      await sendMessage(chatId, safeString(button.reply), { reply_markup: buildReplyKeyboard(activeBotConfig).replyMarkup });
+    }
+  }
+
+  if (callbackId) {
+    const answered = await telegramApiSafe("answerCallbackQuery", { callback_query_id: callbackId });
+    if (!answered.ok) {
+      console.error("answerCallbackQuery failed:", answered.error);
     }
   }
 }
@@ -429,12 +646,153 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/api/bot-config", (_req, res) => {
-  res.json({ ok: true, config: activeBotConfig });
+  res.json({
+    ok: true,
+    config: stripTokenFromConfig(draftBotConfig),
+    draftConfig: stripTokenFromConfig(draftBotConfig),
+    publishedConfig: stripTokenFromConfig(activeBotConfig),
+    lastDraftSyncAt,
+    lastPublishedAt,
+    lastPublishedConfigName
+  });
 });
 
 app.post("/api/bot-config", (req, res) => {
-  activeBotConfig = normalizeConfig(req.body?.config || req.body);
-  res.json({ ok: true, message: "บันทึก config สำหรับ Telegram webhook แล้ว", config: activeBotConfig });
+  draftBotConfig = normalizeConfig(req.body?.config || req.body);
+  lastDraftSyncAt = new Date().toISOString();
+  res.json({
+    ok: true,
+    message: "บันทึก draft config สำหรับ preview แล้ว",
+    config: stripTokenFromConfig(draftBotConfig),
+    lastDraftSyncAt,
+    lastPublishedAt,
+    lastPublishedConfigName
+  });
+});
+
+app.post("/api/telegram/publish-config", async (req, res) => {
+  if (!BOT_TOKEN) {
+    return res.status(400).json({ ok: false, error: "ยังไม่ได้ตั้ง BOT_TOKEN ใน Render Environment" });
+  }
+
+  const sourceConfig = req.body?.config ? req.body.config : draftBotConfig;
+  const publishedConfig = normalizeConfig(sourceConfig);
+  activeBotConfig = publishedConfig;
+
+  const publishedAt = new Date().toISOString();
+  lastPublishedAt = publishedAt;
+  lastPublishedConfigName = safeString(publishedConfig.name) || "บอทไม่มีชื่อ";
+
+  const commandPayload = buildCommands(publishedConfig).map((cmd) => ({
+    command: cmd.command,
+    description: cmd.description
+  }));
+  const menuButtonPayload = buildMenuButton(publishedConfig);
+  const descriptionSource = safeString(publishedConfig.botSettings.welcomeMessage || publishedConfig.botSettings.aiPrompt).trim().slice(0, 512);
+
+  const skipped = (reason: string) => ({ ok: true, skipped: true, reason });
+  const toStepResult = (step: Awaited<ReturnType<typeof telegramApiSafe>>) =>
+    step.ok ? { ok: true, result: step.result } : { ok: false, error: step.error };
+
+  const setMyName = safeString(publishedConfig.name).trim()
+    ? toStepResult(await telegramApiSafe("setMyName", { name: safeString(publishedConfig.name).trim() }))
+    : skipped("ไม่มีชื่อบอทสำหรับเผยแพร่");
+  const setMyDescription = descriptionSource
+    ? toStepResult(await telegramApiSafe("setMyDescription", { description: descriptionSource }))
+    : skipped("ไม่มีข้อความ description สำหรับเผยแพร่");
+  const setMyCommands = commandPayload.length
+    ? toStepResult(await telegramApiSafe("setMyCommands", { commands: commandPayload }))
+    : skipped("ไม่มีคำสั่งใน botCommands");
+  const setChatMenuButton = toStepResult(await telegramApiSafe("setChatMenuButton", { menu_button: menuButtonPayload }));
+  const webhookInfo = toStepResult(await telegramApiSafe("getWebhookInfo"));
+
+  const hasError = [setMyName, setMyDescription, setMyCommands, setChatMenuButton, webhookInfo].some((step) => step.ok === false);
+
+  return res.status(hasError ? 502 : 200).json({
+    ok: !hasError,
+    publishedAt,
+    publishedConfigName: lastPublishedConfigName,
+    telegram: {
+      setMyName,
+      setMyDescription,
+      setMyCommands,
+      setChatMenuButton,
+      webhookInfo
+    },
+    liveMap: buildLiveMap(publishedConfig),
+    lastDraftSyncAt,
+    lastPublishedAt,
+    lastPublishedConfigName
+  });
+});
+
+app.get("/api/telegram/live-config", async (_req, res) => {
+  const liveMap = buildLiveMap(activeBotConfig);
+  const basePayload = {
+    ok: true,
+    activeConfig: stripTokenFromConfig(activeBotConfig),
+    liveMap: {
+      ...liveMap,
+      welcomeMessage: safeString(activeBotConfig.botSettings.welcomeMessage),
+      lastPublishedAt
+    }
+  };
+
+  if (!BOT_TOKEN) {
+    return res.json({
+      ...basePayload,
+      telegramStatus: {
+        hasBotToken: false,
+        bot: null,
+        webhookInfo: null
+      }
+    });
+  }
+
+  const bot = await telegramApiSafe("getMe");
+  const webhookInfo = await telegramApiSafe("getWebhookInfo");
+
+  return res.json({
+    ...basePayload,
+    telegramStatus: {
+      hasBotToken: true,
+      bot: bot.ok ? bot.result : { error: bot.error },
+      webhookInfo: webhookInfo.ok ? webhookInfo.result : { error: webhookInfo.error }
+    }
+  });
+});
+
+app.post("/api/telegram/send-channel-test", async (_req, res) => {
+  if (!BOT_TOKEN) {
+    return res.status(400).json({ ok: false, error: "ยังไม่ได้ตั้ง BOT_TOKEN ใน Render Environment" });
+  }
+
+  const targetChannel = resolveChannelTarget(activeBotConfig);
+  if (!targetChannel) {
+    return res.status(400).json({ ok: false, error: "ยังไม่ได้ตั้ง target channel" });
+  }
+
+  const firstPost = activeBotConfig.channelSettings.scheduledPosts?.[0];
+  if (!firstPost) {
+    return res.status(400).json({ ok: false, error: "ยังไม่มี scheduled post สำหรับทดสอบ" });
+  }
+
+  try {
+    const messageText = buildChannelPostText(activeBotConfig, firstPost.content);
+    const sendResult = await sendPhotoOrText(targetChannel, messageText, firstPost.imageUrl);
+    return res.json({
+      ok: true,
+      targetChannel,
+      postId: firstPost.id,
+      result: sendResult.result ?? sendResult
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      targetChannel,
+      error: err.message || "ส่ง channel test ไม่สำเร็จ"
+    });
+  }
 });
 
 app.post("/api/ai/suggest", (req, res) => {
@@ -477,11 +835,27 @@ app.post("/api/ai/translate", (req, res) => {
 app.post("/api/ai/chat", (req, res) => {
   const message = safeString(req.body?.message);
   if (!message) return res.status(400).json({ error: "กรุณาส่งข้อความ" });
-  if (req.body?.config) {
-    activeBotConfig = normalizeConfig(req.body.config);
+  const config = req.body?.config ? normalizeConfig(req.body.config) : activeBotConfig;
+  const trimmedMessage = message.trim();
+
+  if (trimmedMessage.startsWith("/")) {
+    const commandName = normalizeCommand(trimmedMessage.split(/\s+/)[0]);
+    const command = findBotCommand(commandName, config);
+    if (command) return res.json({ reply: safeString(command.reply) });
+    return res.json({ reply: "ยังไม่มีคำสั่งนี้ใน Live Config ครับ กรุณา publish จากหน้าเว็บอีกครั้ง" });
   }
-  const reply = findReplyForText(message, activeBotConfig);
-  res.json({ reply: reply.text });
+
+  const keyboardMatch = findReplyKeyboardMatch(trimmedMessage, config);
+  if (keyboardMatch) return res.json({ reply: safeString(keyboardMatch.reply) });
+
+  const keywordMatch = findAutoReply(trimmedMessage, config);
+  if (keywordMatch) return res.json({ reply: safeString(keywordMatch.reply) });
+
+  if (config.botSettings.enableAiAssistant) {
+    return res.json({ reply: mockChat(trimmedMessage, config) });
+  }
+
+  return res.json({ reply: "ยังไม่มีคำตอบสำหรับข้อความนี้ครับ ลองตั้งค่า Keyword Reply หรือเปิด AI Assistant ในหน้า GUI ได้เลย" });
 });
 
 app.post("/api/ai/generate-avatar", (_req, res) => {
