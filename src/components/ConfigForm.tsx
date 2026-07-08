@@ -872,8 +872,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                     <Globe className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-bold text-slate-200">2. Bot Buttons: Reply Keyboard vs Inline Buttons</h4>
-                    <p className="text-[10px] text-gray-500">สร้างปุ่มฝังใต้ข้อความ (Inline) หรือปุ่มแผงคีย์บอร์ดด้านล่างห้องแชต (Reply Keyboard)</p>
+                    <h4 className="text-xs font-bold text-slate-200">2. Bot Buttons: ปุ่มล่างแชต vs ปุ่มใต้ข้อความ</h4>
+                    <p className="text-[10px] text-gray-500">ปุ่มล่างแชต (Reply Keyboard) ใช้กับปุ่มที่กดแล้วบอทตอบข้อความ • ปุ่มใต้ข้อความ (Inline) ใช้เฉพาะ URL/WebApp</p>
                   </div>
                 </div>
               </div>
@@ -883,7 +883,7 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1.5">
-                      🔘 ปุ่มฝังใต้แชต (Inline Buttons)
+                      🔗 ปุ่มใต้ข้อความ (Inline URL/WebApp Buttons)
                     </span>
                     <button
                       type="button"
@@ -903,82 +903,106 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5">
-                    {(config.botButtons?.inlineButtons || []).map((btn, idx) => (
-                      <div key={idx} className="bg-black/20 p-3 rounded-xl border border-white/5 flex gap-2 items-start relative animate-none">
-                        <div className="flex-1 space-y-2">
-                          <div className="grid grid-cols-2 gap-2">
-                            <input
-                              type="text"
-                              className="bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-200 focus:outline-none"
-                              placeholder="ชื่อบนปุ่ม (เช่น ไปหน้าหลัก)"
-                              value={btn.text}
-                              onChange={(e) => {
-                                const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
-                                const updatedInline = [...(current.inlineButtons || [])];
-                                updatedInline[idx] = { ...btn, text: e.target.value };
-                                updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
-                              }}
-                            />
-                            <select
-                              className="bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-slate-300 focus:outline-none"
-                              value={btn.url ? "url" : "reply"}
-                              onChange={(e) => {
-                                const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
-                                const updatedInline = [...(current.inlineButtons || [])];
-                                if (e.target.value === "url") {
-                                  updatedInline[idx] = { text: btn.text, url: "https://ai.studio/build" };
-                                } else {
-                                  updatedInline[idx] = { text: btn.text, reply: "คำตอบรับอัตโนมัติจากปุ่มนี้" };
-                                }
-                                updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
-                              }}
-                            >
-                              <option value="url">เปิดเว็บลิงก์ (URL)</option>
-                              <option value="reply">ตอบกลับแชต (Text Auto Reply)</option>
-                            </select>
-                          </div>
+                    {(config.botButtons?.inlineButtons || []).map((btn, idx) => {
+                      const inlineMode = btn.webAppUrl ? "web_app" : btn.url ? "url" : "migrated_reply";
+                      return (
+                        <div key={idx} className="bg-black/20 p-3 rounded-xl border border-white/5 flex gap-2 items-start relative animate-none">
+                          <div className="flex-1 space-y-2">
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                className="bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-200 focus:outline-none"
+                                placeholder="ชื่อบนปุ่ม (เช่น ไปหน้าหลัก)"
+                                value={btn.text}
+                                onChange={(e) => {
+                                  const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                                  const updatedInline = [...(current.inlineButtons || [])];
+                                  updatedInline[idx] = { ...btn, text: e.target.value };
+                                  updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                                }}
+                              />
+                              <select
+                                className="bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-slate-300 focus:outline-none"
+                                value={inlineMode}
+                                onChange={(e) => {
+                                  const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                                  const updatedInline = [...(current.inlineButtons || [])];
+                                  if (e.target.value === "url") {
+                                    updatedInline[idx] = { text: btn.text, url: btn.url || "https://ai.studio/build" };
+                                  } else if (e.target.value === "web_app") {
+                                    updatedInline[idx] = { text: btn.text, webAppUrl: btn.webAppUrl || btn.url || "https://ai.studio/build" };
+                                  } else {
+                                    updatedInline[idx] = { text: btn.text, reply: btn.reply || "คำตอบรับอัตโนมัติจากปุ่มนี้" };
+                                  }
+                                  updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                                }}
+                              >
+                                <option value="url">เปิดเว็บลิงก์ (URL)</option>
+                                <option value="web_app">เปิด Mini App (WebApp)</option>
+                                <option value="migrated_reply">ย้ายเป็นปุ่มล่างแชต (Reply Keyboard)</option>
+                              </select>
+                            </div>
 
-                          {btn.url !== undefined ? (
-                            <input
-                              type="text"
-                              className="w-full bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-indigo-400 font-mono focus:outline-none"
-                              placeholder="ลิงก์ URL ปลายทาง (เช่น https://example.com)"
-                              value={btn.url}
-                              onChange={(e) => {
-                                const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
-                                const updatedInline = [...(current.inlineButtons || [])];
-                                updatedInline[idx] = { ...btn, url: e.target.value };
-                                updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
-                              }}
-                            />
-                          ) : (
-                            <input
-                              type="text"
-                              className="w-full bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-gray-400 focus:outline-none"
-                              placeholder="ข้อความที่บอทตอบกลับทันทีเมื่อคลิกปุ่มนี้"
-                              value={btn.reply || ""}
-                              onChange={(e) => {
-                                const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
-                                const updatedInline = [...(current.inlineButtons || [])];
-                                updatedInline[idx] = { ...btn, reply: e.target.value };
-                                updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
-                              }}
-                            />
-                          )}
+                            {inlineMode === "url" ? (
+                              <input
+                                type="text"
+                                className="w-full bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-indigo-400 font-mono focus:outline-none"
+                                placeholder="ลิงก์ URL ปลายทาง (เช่น https://example.com)"
+                                value={btn.url || ""}
+                                onChange={(e) => {
+                                  const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                                  const updatedInline = [...(current.inlineButtons || [])];
+                                  updatedInline[idx] = { ...btn, url: e.target.value, webAppUrl: undefined };
+                                  updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                                }}
+                              />
+                            ) : inlineMode === "web_app" ? (
+                              <input
+                                type="text"
+                                className="w-full bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-indigo-400 font-mono focus:outline-none"
+                                placeholder="WebApp URL (เช่น https://example.com/app)"
+                                value={btn.webAppUrl || ""}
+                                onChange={(e) => {
+                                  const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                                  const updatedInline = [...(current.inlineButtons || [])];
+                                  updatedInline[idx] = { ...btn, webAppUrl: e.target.value, url: undefined };
+                                  updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                                }}
+                              />
+                            ) : (
+                              <div className="space-y-2">
+                                <p className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1.5">
+                                  ปุ่มนี้ไม่มีลิงก์ ระบบจะย้ายไปเป็นปุ่มล่างแชตเมื่อเผยแพร่จริง เพื่อไม่ให้ผู้ใช้สับสน
+                                </p>
+                                <input
+                                  type="text"
+                                  className="w-full bg-black/40 border border-white/5 rounded-lg px-2 py-1 text-xs text-gray-300 focus:outline-none"
+                                  placeholder="ข้อความที่บอทตอบกลับเมื่อกดปุ่มล่างแชต"
+                                  value={btn.reply || ""}
+                                  onChange={(e) => {
+                                    const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                                    const updatedInline = [...(current.inlineButtons || [])];
+                                    updatedInline[idx] = { ...btn, reply: e.target.value, url: undefined, webAppUrl: undefined };
+                                    updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
+                              const updatedInline = (current.inlineButtons || []).filter((_, i) => i !== idx);
+                              updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
+                            }}
+                            className="text-rose-400 hover:text-rose-300 p-1.5 rounded hover:bg-rose-500/10 cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const current = config.botButtons || { inlineButtons: [], replyKeyboard: [] };
-                            const updatedInline = (current.inlineButtons || []).filter((_, i) => i !== idx);
-                            updateGeneral({ botButtons: { ...current, inlineButtons: updatedInline } });
-                          }}
-                          className="text-rose-400 hover:text-rose-300 p-1.5 rounded hover:bg-rose-500/10 cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                     {(config.botButtons?.inlineButtons || []).length === 0 && (
                       <p className="text-[10px] text-gray-500 text-center py-1">ยังไม่มีปุ่มแชตแบบฝังใต้ข้อความ</p>
                     )}
@@ -989,7 +1013,7 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                 <div className="space-y-3 pt-3 border-t border-white/5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1.5">
-                      ⌨️ แผงคีย์บอร์ดด้านล่าง (Reply Keyboard Buttons)
+                      ⌨️ ปุ่มล่างแชต (Reply Keyboard Buttons)
                     </span>
                     <button
                       type="button"

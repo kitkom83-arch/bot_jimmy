@@ -26,7 +26,7 @@ type BotConfig = {
   };
   botCommands?: Array<{ command: string; description: string; reply: string }>;
   botButtons?: {
-    inlineButtons: Array<{ text: string; url?: string; reply?: string }>;
+    inlineButtons: Array<{ text: string; url?: string; webAppUrl?: string; reply?: string }>;
     replyKeyboard: Array<{ text: string; reply: string }>;
   };
   botMenuButton?: { type: "commands" | "web_app" | "default"; text: string; url: string };
@@ -231,7 +231,80 @@ function normalizeConfig(input: any): BotConfig {
   return stripTokenFromConfig(next);
 }
 
-function buildReplyKeyboard(config: BotConfig) {
+function buildKeyboardModel(config: BotConfig) {
+  const inlineButtons = config.botButtons?.inlineButtons || [];
+  const migratedReplyButtons: Array<{
+    text: string;
+    reply: string;
+    source: "botButtons.inlineButtons.migratedReply";
+  }> = [];
+  const inlineKeyboardButtons: Array<
+    | { text: string; type: "url"; url: string; telegramButton: { text: string; url: string } }
+    | { text: string; type: "web_app"; webAppUrl: string; telegramButton: { text: string; web_app: { url: string } } }
+  > = [];
+  const warnings: Array<{
+    type: "migrated_reply_inline_button";
+    text: string;
+    from: "Inline Button";
+    to: "Reply Keyboard";
+    reason: "Inline button without URL/WebApp was migrated to avoid Telegram UX confusion";
+  }> = [];
+
+  inlineButtons.forEach((button, index) => {
+    const text = safeString(button.text).trim();
+    const url = safeString(button.url).trim();
+    const webAppUrl = safeString((button as any).webAppUrl || (button as any).web_app?.url).trim();
+    const reply = safeString(button.reply).trim();
+
+    if (!text) return;
+
+    if (webAppUrl) {
+      inlineKeyboardButtons.push({
+        text,
+        type: "web_app",
+        webAppUrl,
+        telegramButton: { text, web_app: { url: webAppUrl } }
+      });
+      return;
+    }
+
+    if (url) {
+      inlineKeyboardButtons.push({
+        text,
+        type: "url",
+        url,
+        telegramButton: { text, url }
+      });
+      return;
+    }
+
+    if (reply) {
+      migratedReplyButtons.push({
+        text,
+        reply,
+        source: "botButtons.inlineButtons.migratedReply"
+      });
+      warnings.push({
+        type: "migrated_reply_inline_button",
+        text,
+        from: "Inline Button",
+        to: "Reply Keyboard",
+        reason: "Inline button without URL/WebApp was migrated to avoid Telegram UX confusion"
+      });
+      return;
+    }
+
+    console.warn("Skipped inline button without URL/WebApp/reply", { index, text });
+  });
+
+  return {
+    inlineKeyboardButtons,
+    migratedReplyButtons,
+    warnings
+  };
+}
+
+function buildReplyKeyboard(config: BotConfig, model = buildKeyboardModel(config)) {
   const fromLegacy = (config.botSettings.keyboards || []).map((item) => ({
     text: safeString(item.text),
     reply: safeString(item.response),
@@ -243,10 +316,21 @@ function buildReplyKeyboard(config: BotConfig) {
     source: "botButtons.replyKeyboard" as const
   }));
 
-  const buttons = [...fromLegacy, ...fromReplyKeyboard].filter((item) => item.text);
+  const dedupe = new Set<string>();
+  const buttons = [...fromLegacy, ...fromReplyKeyboard, ...model.migratedReplyButtons]
+    .filter((item) => item.text)
+    .filter((item) => {
+      const key = item.text.toLowerCase();
+      if (dedupe.has(key)) {
+        console.warn("Duplicate reply keyboard text skipped (kept first)", { text: item.text, source: item.source });
+        return false;
+      }
+      dedupe.add(key);
+      return true;
+    });
 
   if (!buttons.length) {
-    return { buttons: [], replyMarkup: undefined };
+    return { buttons: [], replyMarkup: undefined, warnings: model.warnings };
   }
 
   return {
@@ -255,37 +339,26 @@ function buildReplyKeyboard(config: BotConfig) {
       keyboard: buttons.map((item) => [{ text: item.text }]),
       resize_keyboard: true,
       one_time_keyboard: false
-    }
+    },
+    warnings: model.warnings
   };
 }
 
-function buildInlineKeyboard(config: BotConfig) {
-  const sourceButtons = config.botButtons?.inlineButtons || [];
-  const buttons = sourceButtons
-    .map((button, index) => {
-      const text = safeString(button.text);
-      const url = safeString(button.url);
-      const reply = safeString(button.reply);
-      if (!text) return null;
-      if (url) return { text, url, reply: "", callbackData: "" };
-      if (reply) return { text, url: "", reply, callbackData: `live_inline:${index}` };
-      return null;
-    })
-    .filter(Boolean) as Array<{ text: string; url: string; reply: string; callbackData: string }>;
+function buildInlineKeyboard(config: BotConfig, model = buildKeyboardModel(config)) {
+  const buttons = model.inlineKeyboardButtons;
 
   if (!buttons.length) {
-    return { buttons: [], replyMarkup: undefined };
+    return { buttons: [], replyMarkup: undefined, warnings: model.warnings };
   }
 
   return {
     buttons,
     replyMarkup: {
       inline_keyboard: buttons.map((button) => [
-        button.url
-          ? { text: button.text, url: button.url }
-          : { text: button.text, callback_data: button.callbackData }
+        button.telegramButton
       ])
-    }
+    },
+    warnings: model.warnings
   };
 }
 
@@ -339,9 +412,10 @@ function buildChannelFeatures(config: BotConfig) {
 }
 
 function buildLiveMap(config: BotConfig) {
+  const keyboardModel = buildKeyboardModel(config);
   const commandEntries = buildCommands(config);
-  const replyKeyboard = buildReplyKeyboard(config);
-  const inlineKeyboard = buildInlineKeyboard(config);
+  const replyKeyboard = buildReplyKeyboard(config, keyboardModel);
+  const inlineKeyboard = buildInlineKeyboard(config, keyboardModel);
   const channelFeatures = buildChannelFeatures(config);
 
   return {
@@ -356,10 +430,11 @@ function buildLiveMap(config: BotConfig) {
     })),
     inlineButtons: inlineKeyboard.buttons.map((btn) => ({
       text: btn.text,
-      type: btn.url ? "url" : "callback",
-      url: btn.url || undefined,
-      callbackData: btn.callbackData || undefined
+      type: btn.type,
+      url: (btn as any).url || undefined,
+      webAppUrl: (btn as any).webAppUrl || undefined
     })),
+    warnings: keyboardModel.warnings,
     menuButton: buildMenuButton(config),
     groupFeatures: {
       welcomeNewMember: config.groupSettings.welcomeNewMember,
@@ -608,6 +683,7 @@ async function handleTelegramCallback(callbackQuery: any) {
   if (data.startsWith("live_inline:")) {
     const index = Number(data.replace("live_inline:", ""));
     const button = activeBotConfig.botButtons?.inlineButtons?.[index];
+    console.warn("Legacy callback inline button used", { index, text: button?.text || "" });
     if (button?.reply) {
       await sendMessage(chatId, safeString(button.reply), { reply_markup: buildReplyKeyboard(activeBotConfig).replyMarkup });
     }

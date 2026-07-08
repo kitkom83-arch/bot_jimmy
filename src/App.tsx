@@ -966,6 +966,15 @@ export default function App() {
                   <p className="text-gray-300">
                     Webhook URL: {publishResult?.telegram?.webhookInfo?.result?.url || liveConfigData?.telegramStatus?.webhookInfo?.url || "-"}
                   </p>
+                  {(publishResult?.liveMap?.warnings || []).length > 0 && (
+                    <div className="pt-1.5 space-y-1">
+                      {(publishResult?.liveMap?.warnings || []).map((warning: any, idx: number) => (
+                        <p key={idx} className="text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
+                          ⚠️ {warning.text}: ย้ายจาก {warning.from} ไป {warning.to}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               {showLiveConfigPanel && liveConfigData && (
@@ -974,6 +983,15 @@ export default function App() {
                   <p className="text-gray-300">Bot name: {liveConfigData?.liveMap?.botName || "-"}</p>
                   <p className="text-gray-300">Welcome message: {liveConfigData?.liveMap?.welcomeMessage || "-"}</p>
                   <p className="text-gray-300">Last published: {liveConfigData?.liveMap?.lastPublishedAt || "ยังไม่เคยเผยแพร่"}</p>
+                  {(liveConfigData?.liveMap?.warnings || []).length > 0 && (
+                    <div className="space-y-1">
+                      {(liveConfigData?.liveMap?.warnings || []).map((warning: any, idx: number) => (
+                        <p key={idx} className="text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
+                          ⚠️ {warning.text}: ย้ายจาก {warning.from} ไป {warning.to}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   <pre className="bg-black/30 border border-white/5 rounded-lg p-2 overflow-auto max-h-56 text-[10px] text-slate-300 whitespace-pre-wrap">
                     {JSON.stringify(liveConfigData?.liveMap || {}, null, 2)}
                   </pre>

@@ -30,6 +30,7 @@ export interface BotConfig {
     inlineButtons: Array<{
       text: string;
       url?: string;
+      webAppUrl?: string;
       reply?: string;
     }>;
     replyKeyboard: Array<{
