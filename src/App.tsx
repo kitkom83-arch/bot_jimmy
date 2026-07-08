@@ -361,6 +361,12 @@ export default function App() {
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [isLoadingLiveConfig, setIsLoadingLiveConfig] = useState<boolean>(false);
   const [showLiveConfigPanel, setShowLiveConfigPanel] = useState<boolean>(false);
+  const [featureMatrix, setFeatureMatrix] = useState<any[]>([]);
+  const [featureMatrixSummary, setFeatureMatrixSummary] = useState<any | null>(null);
+  const [showFeatureMatrix, setShowFeatureMatrix] = useState<boolean>(false);
+  const [isLoadingFeatureMatrix, setIsLoadingFeatureMatrix] = useState<boolean>(false);
+  const [preflightResult, setPreflightResult] = useState<any | null>(null);
+  const [showPreflightWarnings, setShowPreflightWarnings] = useState<boolean>(false);
 
   const loadLiveConfig = async () => {
     setIsLoadingLiveConfig(true);
@@ -378,10 +384,43 @@ export default function App() {
     }
   };
 
+  const loadFeatureMatrix = async () => {
+    setIsLoadingFeatureMatrix(true);
+    try {
+      const response = await fetch("/api/telegram/feature-matrix");
+      const data = await response.json();
+      setFeatureMatrix(data?.features || []);
+      setFeatureMatrixSummary(data?.summary || null);
+    } catch (error: any) {
+      console.error("loadFeatureMatrix error:", error);
+    } finally {
+      setIsLoadingFeatureMatrix(false);
+    }
+  };
+
   const handlePublishToTelegram = async () => {
     setIsPublishing(true);
     setPublishError("");
+    setPreflightResult(null);
+    setShowPreflightWarnings(false);
     try {
+      // Preflight check first
+      const preflightRes = await fetch("/api/telegram/preflight-publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: sanitizePublishConfig(activeBot) })
+      });
+      const preflight = await preflightRes.json();
+      setPreflightResult(preflight);
+      if (!preflight.canPublish) {
+        setPublishError(preflight.blockers?.map((b: any) => b.message).join(", ") || "ไม่สามารถเผยแพร่ได้");
+        setShowPreflightWarnings(true);
+        setIsPublishing(false);
+        return;
+      }
+      if (preflight.warnings?.length > 0) {
+        setShowPreflightWarnings(true);
+      }
       const response = await fetch("/api/telegram/publish-config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -394,7 +433,7 @@ export default function App() {
       } else {
         setShowLiveConfigPanel(false);
       }
-      await loadLiveConfig();
+      await Promise.all([loadLiveConfig(), loadFeatureMatrix()]);
     } catch (error: any) {
       setPublishError(error?.message || "เผยแพร่ไม่สำเร็จ");
     } finally {
@@ -405,6 +444,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     loadLiveConfig();
+    loadFeatureMatrix();
   }, [currentUser]);
 
   const hasBotToken = liveConfigData?.telegramStatus?.hasBotToken !== false;
@@ -948,11 +988,32 @@ export default function App() {
                   >
                     {isLoadingLiveConfig ? "กำลังโหลด..." : "ดู Live Config"}
                   </button>
+                  <button
+                    onClick={async () => {
+                      await loadFeatureMatrix();
+                      setShowFeatureMatrix(prev => !prev);
+                    }}
+                    disabled={isLoadingFeatureMatrix}
+                    className="text-[11px] font-bold bg-violet-500/10 hover:bg-violet-500/20 disabled:opacity-60 text-violet-300 border border-violet-500/20 px-3 py-1 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {isLoadingFeatureMatrix ? "กำลังโหลด..." : "สถานะฟีเจอร์"}
+                  </button>
                 </div>
               </div>
               {publishError && (
                 <div className="mb-4 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg px-3 py-2">
                   {publishError}
+                </div>
+              )}
+              {showPreflightWarnings && preflightResult && (
+                <div className="mb-4 bg-amber-500/5 border border-amber-500/20 rounded-xl p-3 space-y-1.5 text-[11px]">
+                  <p className="text-amber-300 font-bold">⚠️ Preflight Check</p>
+                  {(preflightResult.blockers || []).map((b: any) => (
+                    <p key={b.key} className="text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded px-2 py-1">🚫 {b.message}</p>
+                  ))}
+                  {(preflightResult.warnings || []).map((w: any) => (
+                    <p key={w.key} className="text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">⚠️ {w.message}</p>
+                  ))}
                 </div>
               )}
               {publishResult?.ok && (
@@ -983,6 +1044,7 @@ export default function App() {
                   <p className="text-gray-300">Bot name: {liveConfigData?.liveMap?.botName || "-"}</p>
                   <p className="text-gray-300">Welcome message: {liveConfigData?.liveMap?.welcomeMessage || "-"}</p>
                   <p className="text-gray-300">Last published: {liveConfigData?.liveMap?.lastPublishedAt || "ยังไม่เคยเผยแพร่"}</p>
+                  <p className="text-gray-300">Webhook source: <span className={liveConfigData?.activeWebhookConfigSource === "published" ? "text-emerald-300" : "text-amber-300"}>{liveConfigData?.activeWebhookConfigSource || "-"}</span></p>
                   {(liveConfigData?.liveMap?.warnings || []).length > 0 && (
                     <div className="space-y-1">
                       {(liveConfigData?.liveMap?.warnings || []).map((warning: any, idx: number) => (
@@ -997,7 +1059,51 @@ export default function App() {
                   </pre>
                 </div>
               )}
-              <ConfigForm config={activeBot} onChange={handleUpdateActiveBot} />
+              {showFeatureMatrix && featureMatrix.length > 0 && (
+                <div className="mb-4 bg-violet-500/5 border border-violet-500/20 rounded-xl p-3 space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <p className="text-violet-300 font-bold">สถานะฟีเจอร์จริงบน Telegram</p>
+                    {featureMatrixSummary && (
+                      <div className="flex gap-1.5 flex-wrap justify-end">
+                        {featureMatrixSummary.live > 0 && <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold">LIVE: {featureMatrixSummary.live}</span>}
+                        {featureMatrixSummary.draft_only > 0 && <span className="text-[9px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded font-bold">DRAFT: {featureMatrixSummary.draft_only}</span>}
+                        {featureMatrixSummary.simulator_only > 0 && <span className="text-[9px] bg-gray-500/10 text-gray-400 border border-gray-500/20 px-1.5 py-0.5 rounded font-bold">SIM: {featureMatrixSummary.simulator_only}</span>}
+                        {featureMatrixSummary.needs_permission > 0 && <span className="text-[9px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-1.5 py-0.5 rounded font-bold">PERM: {featureMatrixSummary.needs_permission}</span>}
+                        {featureMatrixSummary.unsupported > 0 && <span className="text-[9px] bg-rose-500/10 text-rose-400 border border-rose-500/20 px-1.5 py-0.5 rounded font-bold">N/A: {featureMatrixSummary.unsupported}</span>}
+                      </div>
+                    )}
+                  </div>
+                  <div className="space-y-1 max-h-64 overflow-y-auto">
+                    {featureMatrix.map((f: any) => {
+                      const statusColor: Record<string, string> = {
+                        live: "text-emerald-300",
+                        draft_only: "text-amber-300",
+                        simulator_only: "text-gray-400",
+                        needs_permission: "text-orange-400",
+                        needs_target: "text-blue-400",
+                        unsupported: "text-rose-400",
+                        not_configured: "text-gray-500"
+                      };
+                      return (
+                        <div key={f.key} className="flex items-start justify-between gap-2 bg-black/20 rounded px-2 py-1.5 border border-white/5">
+                          <div className="flex-1 min-w-0">
+                            <p className="text-slate-300 font-semibold truncate">{f.label}</p>
+                            <p className="text-gray-500 text-[10px] truncate">{f.reason}</p>
+                          </div>
+                          <span className={`text-[9px] font-bold shrink-0 ${statusColor[f.liveStatus] || "text-gray-400"}`}>
+                            {f.liveStatus.replace(/_/g, " ").toUpperCase()}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <ConfigForm
+                config={activeBot}
+                onChange={handleUpdateActiveBot}
+                liveStatus={{ hasBotToken, lastPublishedAt: liveConfigData?.liveMap?.lastPublishedAt || null }}
+              />
             </div>
           ) : activeTab === 'simulator' ? (
             <div className="w-full animate-fadeIn">

@@ -30,6 +30,7 @@ type BotConfig = {
     replyKeyboard: Array<{ text: string; reply: string }>;
   };
   botMenuButton?: { type: "commands" | "web_app" | "default"; text: string; url: string };
+  inlineQuerySettings?: { enableInline: boolean; placeholder: string; results: Array<{ id: string; title: string; description: string; content: string }> };
   groupSettings: {
     welcomeNewMember: boolean;
     welcomeMessage: string;
@@ -162,6 +163,7 @@ let activeBotConfig: BotConfig = normalizeConfig(DEFAULT_BOT_CONFIG);
 let lastDraftSyncAt: string | null = null;
 let lastPublishedAt: string | null = null;
 let lastPublishedConfigName: string | null = null;
+let hasPublishedConfig = false;
 const groupWarnings = new Map<string, number>();
 
 function safeString(value: any, fallback = "") {
@@ -448,6 +450,210 @@ function buildLiveMap(config: BotConfig) {
   };
 }
 
+// --- Feature Parity ---
+type FeatureStatus = "live" | "draft_only" | "simulator_only" | "needs_permission" | "needs_target" | "unsupported" | "not_configured";
+type FeatureCategory = "profile" | "commands" | "reply_keyboard" | "inline_buttons" | "menu_button" | "private_chat" | "group" | "channel" | "inline_query" | "ai" | "simulator";
+
+interface FeatureItem {
+  key: string;
+  label: string;
+  category: FeatureCategory;
+  configured: boolean;
+  liveSupported: boolean;
+  liveStatus: FeatureStatus;
+  reason: string;
+  requiredAction?: string;
+}
+
+interface PreflightResult {
+  canPublish: boolean;
+  blockers: Array<{ key: string; message: string }>;
+  warnings: Array<{ key: string; message: string }>;
+}
+
+function buildFeatureMatrix(config: BotConfig): FeatureItem[] {
+  const isPublished = lastPublishedAt !== null;
+  const keyboardModel = buildKeyboardModel(config);
+  const replyKb = buildReplyKeyboard(config, keyboardModel);
+  const inlineKb = buildInlineKeyboard(config, keyboardModel);
+  const commands = buildCommands(config);
+  const hasChannelTarget = Boolean(
+    safeString(config.channelSettings?.targetChannelId).trim() ||
+    safeString(config.channelSettings?.targetChannelUsername).trim()
+  );
+  const hasLiveAiKey = Boolean(
+    safeString(config.externalApis?.geminiApiKey).trim() ||
+    safeString(config.externalApis?.openaiApiKey).trim()
+  );
+  const autoReplies = config.botSettings.autoReplies || [];
+  const hasBase64Image = autoReplies.some((r) => /^data:/i.test(safeString(r.imageUrl)));
+  const hasHttpsImage = autoReplies.some((r) => /^https?:\/\//i.test(safeString(r.imageUrl)));
+  const mediaLibrary = config.mediaLibrary || [];
+  const hasBase64Media = mediaLibrary.some((m) => /^data:/i.test(safeString(m.url)));
+
+  const liveIfPublished = (configured: boolean): FeatureStatus => {
+    if (!configured) return "not_configured";
+    return isPublished ? "live" : "draft_only";
+  };
+
+  return [
+    { key: "bot_name", label: "ชื่อบอท (setMyName)", category: "profile",
+      configured: Boolean(config.name), liveSupported: true,
+      liveStatus: liveIfPublished(Boolean(config.name)),
+      reason: config.name ? (isPublished ? "Publish แล้ว ผ่าน setMyName" : "ตั้งค่าแล้ว รอ publish") : "ยังไม่ได้ตั้งชื่อบอท",
+      requiredAction: !config.name ? "ตั้งชื่อบอทในหน้า ข้อมูลพื้นฐาน" : undefined },
+    { key: "bot_description", label: "คำอธิบายบอท (setMyDescription)", category: "profile",
+      configured: Boolean(safeString(config.botSettings.welcomeMessage || config.botSettings.aiPrompt).trim()),
+      liveSupported: true,
+      liveStatus: liveIfPublished(Boolean(safeString(config.botSettings.welcomeMessage || config.botSettings.aiPrompt).trim())),
+      reason: isPublished ? "Publish แล้ว ผ่าน setMyDescription (512 chars)" : "จะ publish จาก welcomeMessage/aiPrompt" },
+    { key: "slash_commands", label: "Slash Commands (setMyCommands)", category: "commands",
+      configured: commands.length > 0, liveSupported: true,
+      liveStatus: liveIfPublished(commands.length > 0),
+      reason: commands.length > 0 ? `${commands.length} คำสั่ง${isPublished ? " (live)" : " (ยังไม่ publish)"}` : "ยังไม่มีคำสั่ง",
+      requiredAction: commands.length === 0 ? "เพิ่มคำสั่งใน 4 ฟีเจอร์สุดเด็ด > Slash Commands" : undefined },
+    { key: "reply_keyboard", label: "ปุ่มล่างแชต (ReplyKeyboardMarkup)", category: "reply_keyboard",
+      configured: replyKb.buttons.length > 0, liveSupported: true,
+      liveStatus: liveIfPublished(replyKb.buttons.length > 0),
+      reason: replyKb.buttons.length > 0 ? `${replyKb.buttons.length} ปุ่ม${isPublished ? " (live)" : " (ยังไม่ publish)"}` : "ยังไม่มีปุ่มล่างแชต" },
+    { key: "inline_buttons", label: "ปุ่ม URL/WebApp (InlineKeyboardMarkup)", category: "inline_buttons",
+      configured: inlineKb.buttons.length > 0, liveSupported: true,
+      liveStatus: liveIfPublished(inlineKb.buttons.length > 0),
+      reason: inlineKb.buttons.length > 0 ? `${inlineKb.buttons.length} ปุ่ม URL/WebApp${isPublished ? " (live)" : " (ยังไม่ publish)"}` : "ไม่มีปุ่ม URL/WebApp" },
+    { key: "inline_migrated", label: "ปุ่ม reply-only (ย้ายไป Reply Keyboard)", category: "inline_buttons",
+      configured: keyboardModel.migratedReplyButtons.length > 0, liveSupported: true,
+      liveStatus: keyboardModel.migratedReplyButtons.length > 0 ? liveIfPublished(true) : "not_configured",
+      reason: keyboardModel.migratedReplyButtons.length > 0 ? `${keyboardModel.migratedReplyButtons.length} ปุ่มถูกย้ายจาก Inline ไป Reply Keyboard อัตโนมัติ` : "ไม่มีปุ่มที่ถูกย้าย" },
+    { key: "menu_button", label: "Bot Menu Button (setChatMenuButton)", category: "menu_button",
+      configured: Boolean(config.botMenuButton), liveSupported: true,
+      liveStatus: liveIfPublished(Boolean(config.botMenuButton)),
+      reason: config.botMenuButton ? `type: ${config.botMenuButton.type}${isPublished ? " (live)" : " (ยังไม่ publish)"}` : "ใช้ค่า default" },
+    { key: "welcome_message", label: "Welcome Message (/start)", category: "private_chat",
+      configured: Boolean(safeString(config.botSettings.welcomeMessage).trim()), liveSupported: true,
+      liveStatus: liveIfPublished(Boolean(safeString(config.botSettings.welcomeMessage).trim())),
+      reason: "ส่งผ่าน webhook ทันทีที่รับ /start",
+      requiredAction: !config.botSettings.welcomeMessage ? "ตั้ง Welcome Message ในหน้า แชตบอทส่วนตัว" : undefined },
+    { key: "auto_replies", label: "Keyword Auto Replies", category: "private_chat",
+      configured: autoReplies.length > 0, liveSupported: true,
+      liveStatus: liveIfPublished(autoReplies.length > 0),
+      reason: autoReplies.length > 0 ? `${autoReplies.length} keyword${isPublished ? " (live via webhook)" : " (ยังไม่ publish)"}` : "ยังไม่มี keyword replies" },
+    { key: "auto_reply_image", label: "รูปภาพใน Auto Reply", category: "private_chat",
+      configured: hasHttpsImage || hasBase64Image, liveSupported: hasHttpsImage,
+      liveStatus: hasBase64Image && !hasHttpsImage ? "simulator_only" : hasHttpsImage ? liveIfPublished(true) : "not_configured",
+      reason: hasBase64Image ? "รูป base64/data URL ใช้ได้เฉพาะ Simulator Telegram ต้องการ public https URL" : hasHttpsImage ? "รูป https URL ส่งผ่าน sendPhoto ได้จริง" : "ยังไม่มีรูปภาพแนบ",
+      requiredAction: hasBase64Image ? "เปลี่ยน imageUrl เป็น public https URL" : undefined },
+    { key: "group_welcome", label: "ต้อนรับสมาชิกใหม่ในกลุ่ม", category: "group",
+      configured: config.groupSettings.welcomeNewMember, liveSupported: true,
+      liveStatus: config.groupSettings.welcomeNewMember ? "needs_permission" : "not_configured",
+      reason: "ต้องให้บอทเป็น Admin ในกลุ่มจึงจะรับ new_chat_members event ได้",
+      requiredAction: config.groupSettings.welcomeNewMember ? "เพิ่มบอทเป็น Admin ในกลุ่ม Telegram" : undefined },
+    { key: "group_antispam_delete", label: "Anti-spam ลบข้อความ", category: "group",
+      configured: config.groupSettings.antiSpam.blockLinks || config.groupSettings.antiSpam.blockSwearWords, liveSupported: true,
+      liveStatus: (config.groupSettings.antiSpam.blockLinks || config.groupSettings.antiSpam.blockSwearWords) ? (config.adminPermissions.canDeleteMessages ? liveIfPublished(true) : "needs_permission") : "not_configured",
+      reason: config.adminPermissions.canDeleteMessages ? "canDeleteMessages เปิดอยู่" : "ต้องมีสิทธิ์ Delete Messages ในกลุ่ม",
+      requiredAction: !config.adminPermissions.canDeleteMessages ? "เปิด canDeleteMessages ในหน้า ระบบผู้ดูแลกลุ่ม" : undefined },
+    { key: "group_antispam_ban", label: "Anti-spam แบนสมาชิก", category: "group",
+      configured: config.groupSettings.antiSpam.warnLimit > 0, liveSupported: true,
+      liveStatus: config.groupSettings.antiSpam.warnLimit > 0 ? (config.adminPermissions.canBanUsers ? liveIfPublished(true) : "needs_permission") : "not_configured",
+      reason: config.adminPermissions.canBanUsers ? `warnLimit: ${config.groupSettings.antiSpam.warnLimit}` : "ต้องมีสิทธิ์ Ban Users ในกลุ่ม",
+      requiredAction: !config.adminPermissions.canBanUsers ? "เปิด canBanUsers ในหน้า ระบบผู้ดูแลกลุ่ม" : undefined },
+    { key: "group_rules", label: "คำสั่ง /rules ในกลุ่ม", category: "group",
+      configured: Boolean(config.groupSettings.rulesAnnouncement), liveSupported: true,
+      liveStatus: "needs_permission",
+      reason: "ใช้งานได้เมื่อบอทอยู่ในกลุ่มและรับ message events ได้",
+      requiredAction: "เพิ่มบอทในกลุ่ม Telegram และตั้งค่า /rules" },
+    { key: "channel_scheduled_posts", label: "Scheduled Posts แชนแนล", category: "channel",
+      configured: (config.channelSettings.scheduledPosts || []).length > 0, liveSupported: true,
+      liveStatus: !hasChannelTarget ? "needs_target" : liveIfPublished((config.channelSettings.scheduledPosts || []).length > 0),
+      reason: hasChannelTarget ? `Target: ${safeString(config.channelSettings.targetChannelId || config.channelSettings.targetChannelUsername)}` : "ยังไม่ได้ตั้ง target channel",
+      requiredAction: !hasChannelTarget ? "ตั้ง targetChannelId ในหน้า แชนแนลข่าวสาร" : undefined },
+    { key: "channel_test_send", label: "ทดสอบส่งโพสต์แชนแนล", category: "channel",
+      configured: hasChannelTarget, liveSupported: true,
+      liveStatus: hasChannelTarget ? "live" : "needs_target",
+      reason: hasChannelTarget ? "POST /api/telegram/send-channel-test พร้อมใช้งาน" : "ต้องตั้ง target channel ก่อน",
+      requiredAction: !hasChannelTarget ? "ตั้ง targetChannelId ในหน้า แชนแนลข่าวสาร" : undefined },
+    { key: "inline_query", label: "Inline Query (@bot search)", category: "inline_query",
+      configured: Boolean(config.inlineQuerySettings?.enableInline), liveSupported: false,
+      liveStatus: "unsupported",
+      reason: "Inline Query ต้องมีการ implement answerInlineQuery ใน backend จริง ปัจจุบัน backend ยังไม่รองรับ",
+      requiredAction: "ต้องเพิ่ม endpoint answerInlineQuery ใน server.ts และ enable inline mode ผ่าน @BotFather" },
+    { key: "ai_assistant", label: "AI Assistant (live)", category: "ai",
+      configured: config.botSettings.enableAiAssistant, liveSupported: hasLiveAiKey,
+      liveStatus: config.botSettings.enableAiAssistant ? (hasLiveAiKey ? liveIfPublished(true) : "simulator_only") : "not_configured",
+      reason: config.botSettings.enableAiAssistant ? (hasLiveAiKey ? "มี API key สำหรับ AI จริง" : "ใช้ mockChat() เท่านั้น ต้องมี Gemini/OpenAI API key") : "AI assistant ปิดอยู่",
+      requiredAction: !hasLiveAiKey && config.botSettings.enableAiAssistant ? "ตั้ง Gemini หรือ OpenAI API key ในหน้า ตั้งค่าขั้นสูง" : undefined },
+    { key: "media_library", label: "คลังภาพ (Media Library)", category: "simulator",
+      configured: mediaLibrary.length > 0, liveSupported: !hasBase64Media,
+      liveStatus: !mediaLibrary.length ? "not_configured" : hasBase64Media ? "simulator_only" : liveIfPublished(true),
+      reason: hasBase64Media ? "มีรูป base64: ใช้ได้เฉพาะ Simulator Telegram ต้องการ public https URL" : mediaLibrary.length > 0 ? "รูปใน media library ต้องเป็น public https URL" : "ไม่มีรูปในคลังภาพ",
+      requiredAction: hasBase64Media ? "อัปโหลดรูปไปยัง hosting ภายนอกและใช้ URL แทน" : undefined },
+    { key: "marketing_referral", label: "ระบบแนะนำเพื่อน & คะแนน", category: "simulator",
+      configured: Boolean(config.marketingSettings), liveSupported: false,
+      liveStatus: "simulator_only",
+      reason: "ฟีเจอร์นี้ทำงานเฉพาะใน Frontend Simulator ยังไม่มี database/user tracking จริง",
+      requiredAction: "ต้องเพิ่ม database backend เพื่อให้ referral system ทำงานจริง" },
+    { key: "config_export_import", label: "Export/Import Config JSON", category: "simulator",
+      configured: true, liveSupported: false,
+      liveStatus: "simulator_only",
+      reason: "ทำงานเฉพาะ Frontend เป็น localStorage operation ไม่ใช่ Telegram feature" }
+  ];
+}
+
+function preflightCheck(config: BotConfig): PreflightResult {
+  const blockers: Array<{ key: string; message: string }> = [];
+  const warnings: Array<{ key: string; message: string }> = [];
+
+  if (!BOT_TOKEN) {
+    blockers.push({ key: "no_bot_token", message: "ยังไม่ได้ตั้ง BOT_TOKEN ใน Render Environment" });
+  }
+
+  const invalidCmds = (config.botCommands || []).filter((c) => {
+    const cmd = normalizeCommand(c.command);
+    return cmd && !/^[a-z0-9_]{1,32}$/.test(cmd);
+  });
+  if (invalidCmds.length > 0) {
+    warnings.push({ key: "invalid_commands", message: `${invalidCmds.length} คำสั่งไม่ valid (ต้องเป็น a-z, 0-9, _ ความยาวไม่เกิน 32)` });
+  }
+
+  const keyboardModel = buildKeyboardModel(config);
+  if (keyboardModel.migratedReplyButtons.length > 0) {
+    warnings.push({ key: "inline_migrated", message: `${keyboardModel.migratedReplyButtons.length} ปุ่ม inline reply-only จะถูกย้ายไป Reply Keyboard อัตโนมัติ` });
+  }
+
+  const hasBase64AutoReply = (config.botSettings.autoReplies || []).some((r) => /^data:/i.test(safeString(r.imageUrl)));
+  if (hasBase64AutoReply) {
+    warnings.push({ key: "base64_image", message: "Auto Reply มีรูปภาพ base64 ที่ Telegram ส่งไม่ได้ ต้องใช้ public https URL" });
+  }
+
+  const hasChannelTarget = Boolean(
+    safeString(config.channelSettings?.targetChannelId).trim() ||
+    safeString(config.channelSettings?.targetChannelUsername).trim()
+  );
+  if ((config.channelSettings?.scheduledPosts || []).length > 0 && !hasChannelTarget) {
+    warnings.push({ key: "channel_no_target", message: "มี Scheduled Posts แต่ยังไม่ได้ตั้ง Target Channel" });
+  }
+
+  if (config.groupSettings.welcomeNewMember || config.groupSettings.antiSpam.blockLinks || config.groupSettings.antiSpam.blockSwearWords) {
+    warnings.push({ key: "group_needs_admin", message: "Group features ต้องการบอทเป็น Admin ในกลุ่ม Telegram ถึงจะทำงานได้" });
+  }
+
+  if (config.inlineQuerySettings?.enableInline) {
+    warnings.push({ key: "inline_query_unsupported", message: "Inline Query เปิดอยู่ แต่ backend ยังไม่ implement answerInlineQuery" });
+  }
+
+  if (config.botSettings.enableAiAssistant) {
+    const hasLiveAiKey = Boolean(
+      safeString(config.externalApis?.geminiApiKey).trim() ||
+      safeString(config.externalApis?.openaiApiKey).trim()
+    );
+    if (!hasLiveAiKey) {
+      warnings.push({ key: "ai_no_key", message: "AI Assistant เปิดอยู่ แต่ไม่มี Gemini/OpenAI API key จะใช้ mock reply เท่านั้น" });
+    }
+  }
+
+  return { canPublish: blockers.length === 0, blockers, warnings };
+}
+
 function mockChat(message: string, config = activeBotConfig) {
   const text = message.toLowerCase();
   if (text.includes("ราคา")) return "ข้อมูลราคาเริ่มต้นขึ้นกับจำนวนกลุ่มและฟีเจอร์ที่ใช้ครับ ส่งรายละเอียดมาได้เลย เดี๋ยวช่วยประเมินให้ครับ";
@@ -555,6 +761,11 @@ async function handleTelegramMessage(message: any) {
   const chatType = message?.chat?.type || "private";
   const text = safeString(message?.text);
   if (!chatId) return;
+
+  if (!hasPublishedConfig) {
+    await sendMessage(chatId, "ยังไม่ได้เผยแพร่ config ไป Telegram จริง กรุณากดเผยแพร่ในหน้าเว็บก่อนครับ");
+    return;
+  }
 
   if ((chatType === "group" || chatType === "supergroup") && Array.isArray(message?.new_chat_members) && config.groupSettings.welcomeNewMember) {
     for (const member of message.new_chat_members) {
@@ -754,6 +965,7 @@ app.post("/api/telegram/publish-config", async (req, res) => {
   const sourceConfig = req.body?.config ? req.body.config : draftBotConfig;
   const publishedConfig = normalizeConfig(sourceConfig);
   activeBotConfig = publishedConfig;
+  hasPublishedConfig = true;
 
   const publishedAt = new Date().toISOString();
   lastPublishedAt = publishedAt;
@@ -806,11 +1018,15 @@ app.get("/api/telegram/live-config", async (_req, res) => {
   const liveMap = buildLiveMap(activeBotConfig);
   const basePayload = {
     ok: true,
+    draftConfig: stripTokenFromConfig(draftBotConfig),
+    publishedConfig: stripTokenFromConfig(activeBotConfig),
+    activeWebhookConfigSource: hasPublishedConfig ? "published" : "not_published",
     activeConfig: stripTokenFromConfig(activeBotConfig),
     liveMap: {
       ...liveMap,
       welcomeMessage: safeString(activeBotConfig.botSettings.welcomeMessage),
-      lastPublishedAt
+      lastPublishedAt,
+      hasPublishedConfig
     }
   };
 
@@ -869,6 +1085,64 @@ app.post("/api/telegram/send-channel-test", async (_req, res) => {
       error: err.message || "ส่ง channel test ไม่สำเร็จ"
     });
   }
+});
+
+app.get("/api/telegram/feature-matrix", (_req, res) => {
+  const matrix = buildFeatureMatrix(activeBotConfig);
+  const summary = {
+    total: matrix.length,
+    live: matrix.filter((f) => f.liveStatus === "live").length,
+    draft_only: matrix.filter((f) => f.liveStatus === "draft_only").length,
+    simulator_only: matrix.filter((f) => f.liveStatus === "simulator_only").length,
+    needs_permission: matrix.filter((f) => f.liveStatus === "needs_permission").length,
+    needs_target: matrix.filter((f) => f.liveStatus === "needs_target").length,
+    unsupported: matrix.filter((f) => f.liveStatus === "unsupported").length,
+    not_configured: matrix.filter((f) => f.liveStatus === "not_configured").length
+  };
+  return res.json({ ok: true, hasPublishedConfig, lastPublishedAt, summary, features: matrix });
+});
+
+app.get("/api/telegram/parity-report", async (_req, res) => {
+  const matrix = buildFeatureMatrix(activeBotConfig);
+  if (!BOT_TOKEN) {
+    return res.json({
+      ok: true, hasPublishedConfig, lastPublishedAt,
+      telegramLive: null,
+      parityIssues: [{ key: "no_bot_token", severity: "blocker", message: "ยังไม่ได้ตั้ง BOT_TOKEN — ไม่สามารถเปรียบเทียบกับ Telegram จริงได้" }],
+      features: matrix
+    });
+  }
+  const [bot, webhookInfo, myCommands, menuButton] = await Promise.all([
+    telegramApiSafe("getMe"),
+    telegramApiSafe("getWebhookInfo"),
+    telegramApiSafe("getMyCommands"),
+    telegramApiSafe("getChatMenuButton")
+  ]);
+  const parityIssues: Array<{ key: string; severity: string; message: string }> = [];
+  if (!webhookInfo.ok || !(webhookInfo.result as any)?.url) {
+    parityIssues.push({ key: "no_webhook", severity: "blocker", message: "Webhook ยังไม่ได้ตั้งค่าใน Telegram — บอทจะไม่รับข้อความ" });
+  }
+  if (!hasPublishedConfig) {
+    parityIssues.push({ key: "not_published", severity: "warning", message: "ยังไม่เคยกด Publish — webhook handler ใช้ default config" });
+  }
+  return res.json({
+    ok: true, hasPublishedConfig, lastPublishedAt,
+    telegramLive: {
+      bot: bot.ok ? bot.result : { error: bot.error },
+      webhookInfo: webhookInfo.ok ? webhookInfo.result : { error: webhookInfo.error },
+      myCommands: myCommands.ok ? myCommands.result : { error: myCommands.error },
+      menuButton: menuButton.ok ? menuButton.result : { error: menuButton.error }
+    },
+    parityIssues,
+    features: matrix
+  });
+});
+
+app.post("/api/telegram/preflight-publish", (req, res) => {
+  const sourceConfig = req.body?.config ? req.body.config : draftBotConfig;
+  const config = normalizeConfig(sourceConfig);
+  const result = preflightCheck(config);
+  return res.json({ ok: true, ...result, lastDraftSyncAt, lastPublishedAt });
 });
 
 app.post("/api/ai/suggest", (req, res) => {

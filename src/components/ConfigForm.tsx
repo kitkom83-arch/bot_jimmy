@@ -5,9 +5,56 @@ import { BotConfig } from "../types";
 interface ConfigFormProps {
   config: BotConfig;
   onChange: (config: BotConfig) => void;
+  liveStatus?: { hasBotToken: boolean; lastPublishedAt: string | null };
 }
 
-export default function ConfigForm({ config, onChange }: ConfigFormProps) {
+type SectionBadgeType = "live" | "draft" | "needs_admin" | "needs_target" | "simulator" | "needs_key";
+
+function getSectionBadge(
+  section: string,
+  config: BotConfig,
+  liveStatus: { hasBotToken: boolean; lastPublishedAt: string | null } | undefined
+): SectionBadgeType | null {
+  if (!liveStatus) return null;
+  const { lastPublishedAt } = liveStatus;
+  const isPublished = Boolean(lastPublishedAt);
+  switch (section) {
+    case "general": return isPublished ? "live" : "draft";
+    case "bot": return isPublished ? "live" : "draft";
+    case "features": return isPublished ? "live" : "draft";
+    case "group": return "needs_admin";
+    case "channel": {
+      const hasTarget = Boolean(config.channelSettings?.targetChannelId || config.channelSettings?.targetChannelUsername);
+      return hasTarget ? (isPublished ? "live" : "draft") : "needs_target";
+    }
+    case "media": return "simulator";
+    case "advanced": {
+      const hasAiKey = Boolean(config.externalApis?.geminiApiKey || config.externalApis?.openaiApiKey);
+      return hasAiKey ? (isPublished ? "live" : "draft") : "needs_key";
+    }
+    default: return null;
+  }
+}
+
+const BADGE_STYLES: Record<SectionBadgeType, string> = {
+  live: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+  draft: "bg-amber-500/10 text-amber-400 border-amber-500/20",
+  needs_admin: "bg-orange-500/10 text-orange-400 border-orange-500/20",
+  needs_target: "bg-blue-500/10 text-blue-400 border-blue-500/20",
+  simulator: "bg-gray-500/10 text-gray-400 border-gray-500/20",
+  needs_key: "bg-purple-500/10 text-purple-400 border-purple-500/20"
+};
+
+const BADGE_LABELS: Record<SectionBadgeType, string> = {
+  live: "LIVE",
+  draft: "DRAFT",
+  needs_admin: "NEEDS ADMIN",
+  needs_target: "NEEDS TARGET",
+  simulator: "SIMULATOR",
+  needs_key: "NEEDS KEY"
+};
+
+export default function ConfigForm({ config, onChange, liveStatus }: ConfigFormProps) {
   const [activeSection, setActiveSection] = useState<'general' | 'bot' | 'features' | 'group' | 'channel' | 'media' | 'advanced'>('general');
   const [avatarPrompt, setAvatarPrompt] = useState("");
   const [avatarLoading, setAvatarLoading] = useState(false);
@@ -331,7 +378,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'general' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Bot className="w-4 h-4" />
-          ข้อมูลพื้นฐาน
+          <span className="flex-1">ข้อมูลพื้นฐาน</span>
+          {(() => { const b = getSectionBadge('general', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -339,7 +387,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'bot' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <MessageSquare className="w-4 h-4" />
-          แชตบอทส่วนตัว
+          <span className="flex-1">แชตบอทส่วนตัว</span>
+          {(() => { const b = getSectionBadge('bot', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -347,7 +396,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'features' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Wand2 className="w-4 h-4 text-indigo-400 animate-pulse" />
-          4 ฟีเจอร์สุดเด็ด
+          <span className="flex-1">4 ฟีเจอร์สุดเด็ด</span>
+          {(() => { const b = getSectionBadge('features', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -355,7 +405,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'group' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Users className="w-4 h-4" />
-          ระบบผู้ดูแลกลุ่ม
+          <span className="flex-1">ระบบผู้ดูแลกลุ่ม</span>
+          {(() => { const b = getSectionBadge('group', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -363,7 +414,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'channel' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Megaphone className="w-4 h-4" />
-          แชนแนลข่าวสาร
+          <span className="flex-1">แชนแนลข่าวสาร</span>
+          {(() => { const b = getSectionBadge('channel', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -371,7 +423,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'media' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Image className="w-4 h-4" />
-          คลังภาพและมีเดีย
+          <span className="flex-1">คลังภาพและมีเดีย</span>
+          {(() => { const b = getSectionBadge('media', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
         <button
           type="button"
@@ -379,7 +432,8 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
           className={`px-4 py-2.5 rounded-xl text-left text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shrink-0 ${activeSection === 'advanced' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'}`}
         >
           <Settings className="w-4 h-4" />
-          ตั้งค่าขั้นสูง & API
+          <span className="flex-1">ตั้งค่าขั้นสูง & API</span>
+          {(() => { const b = getSectionBadge('advanced', config, liveStatus); return b ? <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${BADGE_STYLES[b]}`}>{BADGE_LABELS[b]}</span> : null; })()}
         </button>
       </div>
 
