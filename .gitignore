@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.vite/
+.DS_Store
