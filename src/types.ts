@@ -110,6 +110,8 @@ export interface BotConfig {
     customApiUrl: string;
     apiAuthToken: string;
     sendLeadsToApi: boolean;
+    geminiApiKey?: string;
+    openaiApiKey?: string;
   };
 
   // Media Library for auto-messages, welcomes, and scheduled posts
@@ -130,3 +132,31 @@ export interface ChatMessage {
   inlineButtons?: string[];
   imageUrl?: string;
 }
+
+export interface ParsedCommand {
+  isValid: boolean;
+  prefix: string; // '/' or '!'
+  commandName: string;
+  originalCommandName: string;
+  didFuzzyMatch: boolean;
+  target?: {
+    type: 'username' | 'userid' | 'none';
+    value: string;
+  };
+  positionalArgs: string[];
+  namedArgs: Record<string, string | boolean>;
+  ambiguities: string[];
+  error?: string;
+  executionSuggestion?: string;
+}
+
+export interface UserAccount {
+  username: string;
+  password?: string;
+  name: string;
+  role: 'admin' | 'member';
+  isActive: boolean;
+  botLimit: number;
+  createdAt: string;
+}
+

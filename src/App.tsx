@@ -1,11 +1,17 @@
-import { useState } from "react";
-import { Bot, Sparkles, Terminal, FileCode, CheckCircle2, BookOpen, Settings, Plus, Trash2, Copy, Layers, Wand2, Heart, ChevronDown, ChevronUp, Check } from "lucide-react";
-import { BotConfig } from "./types";
+import { useState, useEffect } from "react";
+import { Bot, Sparkles, Terminal, FileCode, CheckCircle2, BookOpen, Settings, Plus, Trash2, Copy, Layers, Wand2, Heart, ChevronDown, ChevronUp, Check, Sun, Moon, LogOut, Users, UserCheck } from "lucide-react";
+import { BotConfig, UserAccount } from "./types";
 import AiCopilot from "./components/AiCopilot";
 import ConfigForm from "./components/ConfigForm";
 import TelegramSimulator from "./components/TelegramSimulator";
 import DeployGuide from "./components/DeployGuide";
+import CommandParserPlayground from "./components/CommandParserPlayground";
+import LoginScreen from "./components/LoginScreen";
+import UserManagementConsole from "./components/UserManagementConsole";
 import { botTemplates } from "./presets";
+// @ts-ignore
+import jimmyLogo from "./bot_jimmy_logo.jpg";
+
 
 const defaultBotConfig: BotConfig = {
   name: "บอทต้อนรับ & ดูแลกลุ่มอัจฉริยะ",
@@ -121,31 +127,159 @@ const defaultBotConfig: BotConfig = {
 };
 
 export default function App() {
-  const [bots, setBots] = useState<BotConfig[]>(() => {
+  // 👥 Users Membership Management State
+  const [users, setUsers] = useState<UserAccount[]>(() => {
     try {
-      const saved = localStorage.getItem("telegram_bots_list");
+      const saved = localStorage.getItem("jimmy_bot_users_list");
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch (e) {}
+    
+    const defaultUsers: UserAccount[] = [
+      {
+        username: "admin",
+        password: "admin123",
+        name: "ผู้ดูแลระบบสูงสุด (Master Admin)",
+        role: "admin",
+        isActive: true,
+        botLimit: 10,
+        createdAt: "7/7/2026"
+      },
+      {
+        username: "staff1",
+        password: "password123",
+        name: "เจ้าหน้าที่เทคนิค 1 (Staff 1)",
+        role: "member",
+        isActive: true,
+        botLimit: 3,
+        createdAt: "7/7/2026"
+      },
+      {
+        username: "shopowner",
+        password: "password123",
+        name: "เจ้าของร้านค้า (Shop Owner)",
+        role: "member",
+        isActive: true,
+        botLimit: 5,
+        createdAt: "7/7/2026"
+      },
+      {
+        username: "demo_user",
+        password: "password123",
+        name: "ผู้ทดสอบระบบ (Demo User)",
+        role: "member",
+        isActive: false,
+        botLimit: 1,
+        createdAt: "7/7/2026"
+      }
+    ];
+    localStorage.setItem("jimmy_bot_users_list", JSON.stringify(defaultUsers));
+    return defaultUsers;
+  });
+
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    try {
+      const saved = localStorage.getItem("jimmy_bot_logged_in_user");
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch (e) {}
+    return null;
+  });
+
+  const [showUsersConsole, setShowUsersConsole] = useState<boolean>(false);
+
+  const [bots, setBots] = useState<BotConfig[]>([]);
+  const [activeBotIndex, setActiveBotIndex] = useState<number>(0);
+
+  // Sync Bots list on User login or switch
+  useEffect(() => {
+    if (!currentUser) {
+      setBots([]);
+      return;
+    }
+    try {
+      const storageKey = `telegram_bots_list_${currentUser.username}`;
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          const allowedBots = parsed.slice(0, currentUser.botLimit);
+          setBots(allowedBots);
+          setActiveBotIndex(0);
+          return;
         }
       }
     } catch (e) {
-      console.error("Failed to load bots list from localStorage:", e);
+      console.error(e);
     }
-    return [defaultBotConfig];
-  });
-  const [activeBotIndex, setActiveBotIndex] = useState<number>(0);
-  const [rightTab, setRightTab] = useState<'simulator' | 'deploy'>('simulator');
+    const initialBots = [defaultBotConfig];
+    setBots(initialBots);
+    setActiveBotIndex(0);
+  }, [currentUser]);
+
+  // Dynamically check if active user gets disabled or deleted
+  useEffect(() => {
+    if (!currentUser) return;
+    const freshUser = users.find(u => u.username === currentUser.username);
+    if (!freshUser) {
+      handleLogout();
+    } else if (!freshUser.isActive) {
+      alert(`🔒 บัญชีของคุณ "${currentUser.name}" ถูกปิดใช้งานโดยผู้ดูแลระบบสูงสุดแล้ว ระบบจะนำคุณออกจากแผงควบคุม`);
+      handleLogout();
+    } else if (freshUser.botLimit !== currentUser.botLimit || freshUser.name !== currentUser.name) {
+      setCurrentUser(freshUser);
+      localStorage.setItem("jimmy_bot_logged_in_user", JSON.stringify(freshUser));
+    }
+  }, [users, currentUser]);
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setShowUsersConsole(false);
+    localStorage.removeItem("jimmy_bot_logged_in_user");
+  };
+
+  const handleUpdateUsers = (newUsersList: UserAccount[]) => {
+    setUsers(newUsersList);
+    localStorage.setItem("jimmy_bot_users_list", JSON.stringify(newUsersList));
+  };
+
+  const handleLoginSuccess = (user: UserAccount) => {
+    setCurrentUser(user);
+    localStorage.setItem("jimmy_bot_logged_in_user", JSON.stringify(user));
+  };
+
+  const [rightTab, setRightTab] = useState<'simulator' | 'parser' | 'deploy'>('simulator');
   const [mobileTab, setMobileTab] = useState<'config' | 'preview'>('config');
   const [showTemplates, setShowTemplates] = useState<boolean>(true);
   const [presetMessage, setPresetMessage] = useState<string | null>(null);
+  
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem("jimmy_bot_theme");
+      if (saved === 'light') return 'light';
+    } catch (e) {}
+    return 'dark';
+  });
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    try {
+      localStorage.setItem("jimmy_bot_theme", nextTheme);
+    } catch (e) {}
+  };
 
   const activeBot = bots[activeBotIndex] || bots[0] || defaultBotConfig;
 
   const saveBotsToLocalStorage = (newBots: BotConfig[]) => {
-    setBots(newBots);
-    localStorage.setItem("telegram_bots_list", JSON.stringify(newBots));
+    if (!currentUser) return;
+    const limit = currentUser.botLimit;
+    const finalBots = newBots.slice(0, limit);
+    setBots(finalBots);
+    const storageKey = `telegram_bots_list_${currentUser.username}`;
+    localStorage.setItem(storageKey, JSON.stringify(finalBots));
   };
 
   const handleUpdateActiveBot = (updatedBot: BotConfig) => {
@@ -156,6 +290,11 @@ export default function App() {
   };
 
   const handleAddNewBot = () => {
+    if (currentUser && bots.length >= currentUser.botLimit) {
+      setPresetMessage(`⚠️ บัญชีของคุณจำกัดโควตาไว้ไม่เกิน ${currentUser.botLimit} ตัว (สามารถเพิ่มโควตาได้โดยติดต่อแอดมิน)`);
+      setTimeout(() => setPresetMessage(null), 5000);
+      return;
+    }
     if (bots.length >= 10) return;
     const newBotNum = bots.length + 1;
     const newBot: BotConfig = {
@@ -169,6 +308,11 @@ export default function App() {
   };
 
   const handleCloneActiveBot = () => {
+    if (currentUser && bots.length >= currentUser.botLimit) {
+      setPresetMessage(`⚠️ ไม่สามารถคัดลอกได้ เนื่องจากโควตาเต็มที่ ${currentUser.botLimit} ตัว`);
+      setTimeout(() => setPresetMessage(null), 5000);
+      return;
+    }
     if (bots.length >= 10) return;
     const clonedBot: BotConfig = {
       ...activeBot,
@@ -208,6 +352,11 @@ export default function App() {
   };
 
   const handleImportTemplateAsNew = (templateConfig: BotConfig, templateName: string) => {
+    if (currentUser && bots.length >= currentUser.botLimit) {
+      setPresetMessage(`⚠️ บัญชีของคุณจำกัดโควตาไว้ไม่เกิน ${currentUser.botLimit} ตัว (ไม่สามารถนำเข้าเทมเพลตเพิ่มได้)`);
+      setTimeout(() => setPresetMessage(null), 5000);
+      return;
+    }
     if (bots.length >= 10) {
       setPresetMessage("⚠️ ไม่สามารถเพิ่มบอทใหม่ได้ เนื่องจากคุณมีบอทเต็มจำนวน (สูงสุด 10 ตัว) แล้ว");
       setTimeout(() => setPresetMessage(null), 5000);
@@ -220,26 +369,103 @@ export default function App() {
     setTimeout(() => setPresetMessage(null), 5000);
   };
 
+  if (!currentUser) {
+    return (
+      <LoginScreen
+        theme={theme}
+        toggleTheme={toggleTheme}
+        users={users}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#0A0A0B] text-slate-100 font-sans flex flex-col antialiased">
+    <div className={`min-h-screen font-sans flex flex-col antialiased transition-colors duration-300 ${theme === 'light' ? 'light bg-[#F8FAFC] text-slate-800' : 'dark bg-[#0A0A0B] text-slate-100'}`}>
       {/* Header Banner */}
-      <header className="bg-[#111114] border-b border-white/5 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <header className="bg-[#0B0B0D]/80 backdrop-blur-md border-b border-white/5 sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-col lg:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="bg-indigo-600 p-2.5 rounded-2xl text-white shadow-md shadow-indigo-500/20">
-              <Bot className="w-6 h-6" />
-            </div>
+            <img 
+              src={jimmyLogo} 
+              alt="Jimmy_bot Logo" 
+              className="w-10 h-10 rounded-xl object-cover border border-white/10 ring-2 ring-indigo-500/20" 
+            />
             <div>
-              <h1 className="text-xl font-extrabold text-slate-100 tracking-tight flex items-center gap-2">
-                Telegram Bot Builder & AI Configurator
-              </h1>
-              <p className="text-[11px] text-gray-400 font-medium">เครื่องมือสร้างและตั้งค่าบอท Telegram สำหรับกลุ่ม แชนแนล และแชตส่วนตัวแบบไม่ต้องเขียนโค้ด</p>
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg font-bold text-slate-100 tracking-tight">
+                  Jimmy_bot
+                </h1>
+                <span className="bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                  AI & Command Suite
+                </span>
+              </div>
+              <p className="text-[11px] text-gray-400 font-normal">
+                เครื่องมือสร้างบอท Telegram ด้วย AI และระบบวิเคราะห์คำสั่งแบบไม่ต้องเขียนโค้ด
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-gray-400 font-semibold bg-white/5 border border-white/10 px-3 py-1.5 rounded-full">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span>พร้อมใช้งานโดยไม่ต้องเขียนโปรแกรม</span>
+          <div className="flex flex-wrap items-center gap-3 justify-end w-full lg:w-auto">
+            {/* Logged in User Bar */}
+            <div className="flex items-center gap-2 bg-black/30 border border-white/5 p-1 rounded-xl pr-3 pl-2 text-xs">
+              <div className="w-7 h-7 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400 font-bold">
+                {currentUser.name.charAt(0)}
+              </div>
+              <div className="text-left font-sans">
+                <div className="font-bold text-slate-200 text-[11px] max-w-[120px] truncate">{currentUser.name}</div>
+                <div className="text-[9px] text-gray-500 font-semibold flex items-center gap-1">
+                  <span>บอท: {bots.length}/{currentUser.botLimit}</span>
+                  <span>•</span>
+                  <span className="text-indigo-400 uppercase">{currentUser.role}</span>
+                </div>
+              </div>
+
+              {/* Admin-only Manage Users Console */}
+              {currentUser.role === "admin" && (
+                <button
+                  onClick={() => setShowUsersConsole(true)}
+                  className="ml-2 bg-indigo-600/10 hover:bg-indigo-600 text-indigo-400 hover:text-white p-1.5 rounded-lg border border-indigo-500/20 hover:border-indigo-500 transition-all cursor-pointer flex items-center gap-1 text-[10px] font-bold"
+                  title="จัดการสมาชิก"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">คีย์ผู้ใช้</span>
+                </button>
+              )}
+
+              {/* Logout Button */}
+              <button
+                onClick={handleLogout}
+                className="ml-1 bg-white/5 hover:bg-rose-500/10 text-gray-400 hover:text-rose-400 p-1.5 rounded-lg border border-white/5 hover:border-rose-500/20 transition-all cursor-pointer"
+                title="ออกจากระบบ"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Theme Toggle Button */}
+            <button
+              onClick={toggleTheme}
+              className="p-2 bg-white/5 hover:bg-white/10 text-indigo-400 rounded-xl border border-white/5 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold px-3"
+              title="สลับโทนสีสว่าง/มืด"
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon className="w-4 h-4 text-slate-400" />
+                  <span className="hidden sm:inline">โหมดมืด (Dark)</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="w-4 h-4 text-amber-400" />
+                  <span className="hidden sm:inline">โหมดสว่าง (Light)</span>
+                </>
+              )}
+            </button>
+
+            <div className="hidden md:flex items-center gap-1.5 text-[11px] text-gray-400 font-bold bg-white/5 border border-white/5 px-3 py-1.5 rounded-xl">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>เชื่อมระบบออฟไลน์จำลอง</span>
+            </div>
           </div>
         </div>
       </header>
@@ -247,7 +473,7 @@ export default function App() {
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 py-6 flex-1 w-full flex flex-col gap-6">
         {/* Top: AI Copilot Section */}
-        <AiCopilot onSuggest={handleSuggest} />
+        <AiCopilot activeBot={activeBot} onSuggest={handleSuggest} />
 
         {/* Multi-Bot Workspace Dashboard */}
         <div className="bg-[#111114] border border-white/5 rounded-2xl p-4 sm:p-5 shadow-xl shadow-black/30">
@@ -487,7 +713,7 @@ export default function App() {
         {/* Bottom Split Section */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Input GUI Configuration (7 cols) */}
-          <section className={`lg:col-span-7 h-full flex flex-col ${mobileTab === 'config' ? 'block' : 'hidden lg:block'}`}>
+          <section className={`lg:col-span-7 h-full flex flex-col ${rightTab === 'parser' ? 'hidden' : (mobileTab === 'config' ? 'block' : 'hidden lg:block')}`}>
             <div className="flex items-center justify-between mb-3.5">
               <h2 className="text-sm font-bold text-slate-300 flex items-center gap-1.5">
                 ⚙️ จัดการการตั้งค่าผ่านเมนู GUI
@@ -499,29 +725,38 @@ export default function App() {
             <ConfigForm config={activeBot} onChange={handleUpdateActiveBot} />
           </section>
 
-          {/* Right Column: Live Simulator & Exporter (5 cols) */}
-          <section className={`lg:col-span-5 flex flex-col ${mobileTab === 'preview' ? 'block' : 'hidden lg:flex'}`}>
+          {/* Right Column: Live Simulator & Exporter (5 cols or 12 cols depending on active tab) */}
+          <section className={`${rightTab === 'parser' ? 'lg:col-span-12' : 'lg:col-span-5'} flex flex-col ${mobileTab === 'preview' ? 'block' : 'hidden lg:flex'}`}>
             {/* Tab Controller on Simulator */}
             <div className="flex bg-[#111114] p-1.5 rounded-2xl gap-1 mb-4 border border-white/5">
               <button
                 onClick={() => setRightTab('simulator')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'simulator' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5'}`}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'simulator' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
               >
                 <Sparkles className="w-4 h-4" />
                 หน้าต่างบอทจำลองเสมือนจริง
               </button>
               <button
-                onClick={() => setRightTab('deploy')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'deploy' ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-400 hover:bg-white/5'}`}
+                onClick={() => setRightTab('parser')}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'parser' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
               >
                 <Terminal className="w-4 h-4" />
-                รับโค้ดและคู่มือเปิดใช้บอท
+                ระบบวิเคราะห์คำสั่ง (Parser)
+              </button>
+              <button
+                onClick={() => setRightTab('deploy')}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'deploy' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
+              >
+                <FileCode className="w-4 h-4" />
+                รับโค้ดและวิธีเปิดบอท
               </button>
             </div>
 
             {/* Render Tab Content */}
             {rightTab === 'simulator' ? (
               <TelegramSimulator config={activeBot} />
+            ) : rightTab === 'parser' ? (
+              <CommandParserPlayground />
             ) : (
               <DeployGuide config={activeBot} />
             )}
@@ -532,7 +767,7 @@ export default function App() {
       {/* Footer */}
       <footer className="bg-[#111114] border-t border-white/5 py-6 mt-12 text-center text-xs text-gray-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p>© 2026 Telegram Bot Creator & AI Configurator. จัดการบอทง่ายโดยไม่ต้องเขียนโค้ดสักบรรทัด</p>
+          <p>© 2026 Jimmy_bot Suite. จัดการบอทด้วยระบบวิเคราะห์อัจฉริยะสไตล์ Google AI Studio</p>
           <div className="flex gap-4">
             <span className="hover:text-gray-300">คู่มือการใช้งาน</span>
             <span>•</span>
@@ -540,6 +775,15 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {showUsersConsole && currentUser?.role === "admin" && (
+        <UserManagementConsole
+          theme={theme}
+          users={users}
+          onUpdateUsers={handleUpdateUsers}
+          onClose={() => setShowUsersConsole(false)}
+        />
+      )}
     </div>
   );
 

@@ -1,6 +1,6 @@
 {
-  "name": "Telegram Bot Creator & AI Configurator",
-  "description": "เครื่องมือสร้างและออกแบบบอท Telegram สำหรับกลุ่ม แชนแนล และแชตส่วนตัวแบบไม่ต้องเขียนโค้ด พร้อมระบบ AI ช่วยออกแบบอัตโนมัติและเครื่องจำลองเสมือนจริง",
+  "name": "Jimmy_bot",
+  "description": "เครื่องมือสร้างและออกแบบบอท Telegram ยกระดับด้วยระบบ AI อัจฉริยะ, ระบบ Sandbox วิเคราะห์โครงสร้างคำสั่ง (Command Parser) และเครื่องจำลองเสมือนจริงในสไตล์เรียบหรู",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -11,29 +11,198 @@ const PORT = Number(process.env.PORT || 3000);
 
 app.use(express.json());
 
-// Initialize Gemini SDK with telemetry header
-const apiKey = process.env.GEMINI_API_KEY;
-let ai: GoogleGenAI | null = null;
+// Dynamic Keys Helper
+function getKeys(req: any) {
+  let geminiApiKey = req.body.geminiApiKey;
+  let openaiApiKey = req.body.openaiApiKey;
+  
+  // For chat/translate, they might be nested inside config.externalApis
+  if (req.body.config?.externalApis) {
+    if (!geminiApiKey) geminiApiKey = req.body.config.externalApis.geminiApiKey;
+    if (!openaiApiKey) openaiApiKey = req.body.config.externalApis.openaiApiKey;
+  }
+  
+  if (typeof geminiApiKey === 'string') geminiApiKey = geminiApiKey.trim();
+  if (typeof openaiApiKey === 'string') openaiApiKey = openaiApiKey.trim();
+  
+  return {
+    geminiKey: geminiApiKey || process.env.GEMINI_API_KEY || null,
+    openaiKey: openaiApiKey || null
+  };
+}
 
-if (apiKey) {
-  ai = new GoogleGenAI({
-    apiKey: apiKey,
+// Dynamic Gemini client creator
+function getGeminiClient(key: string) {
+  return new GoogleGenAI({
+    apiKey: key,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-} else {
-  console.warn("⚠️ Warning: GEMINI_API_KEY environment variable is missing.");
 }
 
-// Helper to get Gemini Client safely
-function getAi(): GoogleGenAI {
-  if (!ai) {
-    throw new Error("GEMINI_API_KEY is not set or server is not initialized yet.");
+// OpenAI fetch helper
+async function fetchOpenAI(apiKey: string, messages: any[], systemInstruction?: string) {
+  const finalMessages = [];
+  if (systemInstruction) {
+    finalMessages.push({ role: "system", content: systemInstruction });
   }
-  return ai;
+  finalMessages.push(...messages);
+
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: "gpt-4o-mini",
+      messages: finalMessages,
+      temperature: 0.7,
+      response_format: { type: "json_object" }
+    })
+  });
+
+  if (!res.ok) {
+    const errorText = await res.text().catch(() => "");
+    throw new Error(`OpenAI API error: ${res.statusText} (${errorText})`);
+  }
+
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content || "";
+}
+
+// Fallback Generators for Offline Mode
+function generateMockSuggest(prompt: string) {
+  const containsEcom = /ร้าน|ค้า|เสื้อ|ขาย|ช้อป|ซื้อ|สินค้า/gi.test(prompt);
+  const containsGroup = /กลุ่ม|แอดมิน|ดูแล|ระเบียบ|สแปม|เตะ|แบน/gi.test(prompt);
+  
+  const botName = containsEcom ? "🛍️ น้องมั่งคั่ง บอทแม่ค้า AI" : (containsGroup ? "🛡️ ผู้พิทักษ์กลุ่มประชากร" : "📢 ช่องข่าวสารด่วนทันเหตุการณ์");
+  
+  return {
+    name: botName,
+    platform: containsEcom ? "all" : (containsGroup ? "group" : "channel"),
+    avatarUrl: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=150&h=150&q=80",
+    botCommands: [
+      { command: "start", description: "เริ่มต้นใช้งานบอทจำลอง", reply: `สวัสดีครับ ยินดีต้อนรับสู่บอท ${botName}! ยินดีให้บริการช่วยเหลือและดูแลกลุ่มอย่างมืออาชีพครับ` },
+      { command: "help", description: "ขอความช่วยเหลือ", reply: "คุณสามารถเลือกคลิกใช้ปุ่มเมนูด้านล่าง หรือทักสอบถามรายละเอียดที่ต้องการได้ทันทีครับ!" }
+    ],
+    botSettings: {
+      welcomeMessage: `สวัสดีครับ! ยินดีต้อนรับสู่บริการบอท ${botName} ของเรา ยินดีให้บริการโต้ตอบอัตโนมัติ 24 ชั่วโมงครับ`,
+      enableAiAssistant: true,
+      aiPrompt: `คุณคือบอทแสนฉลาดชื่อ ${botName} คอยตอบคำถามและดูแลลูกค้าอย่างเป็นมิตร`,
+      keyboards: [
+        { text: "ℹ️ แนะนำตัวตนบอท", response: "ผมคือบอทจำลองที่กำลังวิ่งอยู่ในโหมด Offline จำลอง เพื่อให้ใช้งานได้แม้ไม่มีคีย์ API ครับ!" },
+        { text: "📞 ติดต่อพนักงาน", response: "ระบบจำลองส่งข่าวเรียบร้อย! สามารถพิมพ์ข้อความรายละเอียดที่ต้องการทิ้งไว้ได้เลยครับ" }
+      ],
+      autoReplies: [
+        { keyword: "ราคา", reply: "ระบบบอทพรีเมียมของเราเริ่มต้นเพียง 399 บาทต่อเดือน สำหรับแพ็กเกจมาตรฐาน!" },
+        { keyword: "โปรโมชั่น", reply: "พิเศษ! สมัครบอทวันนี้ รับส่วนลดทันที 15% และสิทธิ์ทดลองใช้ออฟชั่นเสริมฟรี 30 วัน!" }
+      ]
+    },
+    groupSettings: {
+      welcomeNewMember: true,
+      welcomeMessage: "🎉 ยินดีต้อนรับเพื่อนใหม่เข้าสู่กลุ่มของเรา! อย่าลืมทำความคุ้นเคยกับกฎระเบียบกลุ่มแชต โดยพิมพ์สั่งงานด้วย /rules ได้ตลอดเวลานะครับ",
+      antiSpam: {
+        blockLinks: true,
+        blockSwearWords: true,
+        warnLimit: 3
+      },
+      rulesAnnouncement: "📢 กฎระเบียบกลุ่ม: 1. ห้ามสแปมโฆษณาเด็ดขาด 2. ห้ามใช้คำไม่สุภาพ 3. ร่วมสร้างบรรยากาศที่ดี",
+      rulesInterval: 1,
+      customCommands: [
+        { command: "/rules", reply: "📢 กฎกติกากลุ่มหลัก: โปรดพูดคุยด้วยความสุภาพ และไม่แชร์ลิงก์โฆษณา/สแปมรบกวนผู้อื่น" }
+      ]
+    },
+    channelSettings: {
+      autoSignature: true,
+      autoSignatureText: "🔔 ติดตามข้อมูลอัปเดตพิเศษได้ที่ Jimmy_bot",
+      enableFormatting: "HTML",
+      scheduledPosts: [
+        { id: "post-1", time: "08:30", content: "☀️ อรุณสวัสดิ์ยามเช้าครับเพื่อนๆ วันนี้มีข่าวสารและโปรดักต์ใหม่ๆ มาอัปเดตกันเพียบ คอยติดตามโพสต์หน้าได้เลย!" }
+      ]
+    },
+    adminPermissions: {
+      canDeleteMessages: true,
+      canBanUsers: true,
+      canPinMessages: true,
+      canChangeGroupInfo: false
+    },
+    privacySettings: {
+      allowDirectMessages: true,
+      groupPrivacyMode: false,
+      showPublicStats: true,
+      hideBotCreator: false
+    },
+    externalApis: {
+      webhookUrl: "https://api.yourdomain.com/telegram-webhook",
+      googleSheetsUrl: "https://docs.google.com/spreadsheets/d/mock-id/edit",
+      customApiUrl: "https://api.yourdomain.com/inventory",
+      apiAuthToken: "mock_secret_token_123",
+      sendLeadsToApi: true
+    }
+  };
+}
+
+function mockTranslate(text: string) {
+  const hasEnglish = /[a-zA-Z]/g.test(text);
+  if (hasEnglish) {
+    let mockTranslatedText = "สวัสดีครับ ยินดีต้อนรับสู่ระบบจำลองบอทของเรา!";
+    if (/hello|hi/i.test(text)) mockTranslatedText = "สวัสดีครับ!";
+    if (/price|cost/i.test(text)) mockTranslatedText = "ระบบบอทจำลองพรีเมียม ค่าบริการเริ่มต้นเพียง 390 บาทต่อเดือนครับ!";
+    if (/help/i.test(text)) mockTranslatedText = "มีอะไรให้ผมช่วยดูแลจำลองสถานการณ์ในวันนี้ไหมครับ?";
+    return {
+      detectedLanguage: "ภาษาอังกฤษ (English)",
+      needsTranslation: true,
+      translatedText: mockTranslatedText
+    };
+  }
+  return {
+    detectedLanguage: "ภาษาไทย (Thai)",
+    needsTranslation: false,
+    translatedText: ""
+  };
+}
+
+function mockChat(message: string, systemPrompt: string, botName: string) {
+  const text = message.trim().toLowerCase();
+  
+  if (text.includes("สวัสดี") || text.includes("หวัดดี") || text.includes("hello") || text.includes("hi")) {
+    return `สวัสดีครับ! ยินดีที่ได้คุยกับคุณ ผมคือบอทอัจฉริยะจำลองชื่อ "${botName}" ยินดีให้บริการจำลองการตอบแชตอัจฉริยะครับ!`;
+  }
+  if (text.includes("ราคา") || text.includes("กี่บาท") || text.includes("เท่าไหร่") || text.includes("price")) {
+    return `สำหรับข้อมูลราคาและบริการต่างๆ คุณสามารถกำหนดคำสำคัญอัตโนมัติ (Auto-Replies) เพื่อทดสอบการส่งรูปภาพได้ด้วยตนเองอย่างอิสระเลยครับ!`;
+  }
+  if (text.includes("ทำอะไรได้บ้าง") || text.includes("ช่วย") || text.includes("help")) {
+    return `ผมสามารถจำลองบอท Telegram ได้อย่างครอบคลุม ทั้งการพิมพ์แชตคุยส่วนตัว, แอดมินเฝ้าระวังกลุ่มคัดกรองลิงก์/คำหยาบคาย และวางตารางโพสต์ลงแชนแนลข่าวสารครับ`;
+  }
+  if (text.includes("บอท") || text.includes("bot")) {
+    return `คุณสามารถอัปเดตและบันทึกค่าคอนฟิกบอทของฉันได้จากฟอร์มทางด้านซ้ายเพื่อทดลองแชต และดู Webhook Log ได้แบบสดๆ เลยครับ!`;
+  }
+  if (text.includes("ใครสร้าง") || text.includes("ชื่ออะไร")) {
+    return `ผมคือบอทในระบบจำลองการสร้างของ "Jimmy_bot" (จำลองเสมือนจริงแบบไม่จำเป็นต้องใช้ API Key) ครับ`;
+  }
+
+  const fallbacks = [
+    `ข้อความ "${message}" ของคุณถูกส่งเข้ามาเรียบร้อย! (ทดสอบในโหมดออฟไลน์จำลอง แนะนำให้ใส่คีย์ API Gemini หรือ OpenAI ในส่วน External Integrations เพื่อสัมผัสการตอบโต้ด้วย AI จริงแบบชาญฉลาด!)`,
+    `รับทราบข้อความจำลองครับ! บอท "${botName}" ได้รับและทำบันทึก Webhook Log ในแผงควบคุมด้านล่างเรียบร้อยแล้ว`,
+    `เป็นข้อความที่ดีมากครับ! คุณสามารถลองพิมพ์สแลชคำสั่งเช่น /start หรือ /help เพื่อทดลองการเรียกใช้งาน Command Menu บอทได้ด้วยนะครับ!`
+  ];
+  return fallbacks[Math.floor(Math.random() * fallbacks.length)];
+}
+
+function mockGenerateAvatar() {
+  const avatars = [
+    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=150&h=150&q=80",
+    "https://images.unsplash.com/photo-1535378917042-10a22c95931a?auto=format&fit=crop&w=150&h=150&q=80",
+    "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&h=150&q=80",
+    "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=150&h=150&q=80",
+    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&h=150&q=80"
+  ];
+  const seed = Math.floor(Math.random() * avatars.length);
+  return avatars[seed];
 }
 
 // API: AI Suggestion / Config Generator
@@ -44,8 +213,8 @@ app.post("/api/ai/suggest", async (req, res) => {
       return res.status(400).json({ error: "โปรดระบุรายละเอียดของบอทที่คุณต้องการสร้าง" });
     }
 
-    const aiClient = getAi();
-    
+    const { geminiKey, openaiKey } = getKeys(req);
+
     const systemInstruction = `คุณเป็นผู้เชี่ยวชาญด้านการออกแบบบอท Telegram (Telegram Bot Architect) หน้าที่ของคุณคือแปลงคำขอภาษาไทยธรรมดาของผู้ใช้ให้กลายเป็นการตั้งค่าบอทในรูปแบบ JSON ที่สมบูรณ์แบบ
 ให้ตอบกลับเฉพาะข้อมูล JSON ที่มีโครงสร้างถูกต้องเท่านั้น ห้ามพิมพ์อธิบายอื่นใดนอกเหนือจาก JSON.
 ภาษาที่ใช้ในหัวข้อ, ข้อความต้อนรับ และเนื้อหาทั้งหมดต้องสอดคล้องกับหัวเรื่องที่ผู้ใช้ขอ และเป็นภาษาไทยที่สุภาพ น่าอ่าน`;
@@ -109,12 +278,11 @@ app.post("/api/ai/suggest", async (req, res) => {
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  command: { type: Type.STRING, description: "คำสั่งที่มีเครื่องหมายสแลช (เช่น /rules, /admin, /help)" },
-                  reply: { type: Type.STRING, description: "ข้อความตอบกลับของคำสั่งนั้น" }
+                  command: { type: Type.STRING, description: "คำสั่งพิเศษ เช่น /rules" },
+                  reply: { type: Type.STRING, description: "คำตอบของคำสั่งนั้น" }
                 },
                 required: ["command", "reply"]
-              },
-              description: "คำสั่งพิเศษสำหรับควบคุมดูแลกลุ่มแชต"
+              }
             }
           },
           required: ["welcomeNewMember", "welcomeMessage", "antiSpam", "rulesAnnouncement", "rulesInterval", "customCommands"]
@@ -123,20 +291,19 @@ app.post("/api/ai/suggest", async (req, res) => {
           type: Type.OBJECT,
           properties: {
             autoSignature: { type: Type.BOOLEAN, description: "ต่อท้ายเครดิตหรือลายเซ็นใต้โพสต์อัตโนมัติ" },
-            autoSignatureText: { type: Type.STRING, description: "ข้อความลายเซ็นหรือลิงก์ติดต่อ (เช่น 'ช่องข่าววันนี้ | ติดต่อโฆษณา @admin')" },
+            autoSignatureText: { type: Type.STRING, description: "ข้อความลายเซ็นหรือลิงก์ติดต่อ" },
             enableFormatting: { type: Type.STRING, description: "รูปแบบข้อความโพสต์หลัก: 'HTML', 'MarkdownV2', หรือ 'None'" },
             scheduledPosts: {
               type: Type.ARRAY,
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  id: { type: Type.STRING, description: "ไอดีอ้างอิงสั้นๆ เช่น post1, post2" },
-                  time: { type: Type.STRING, description: "เวลาที่ต้องการให้โพสต์ (รูปแบบ HH:MM เช่น 09:00, 18:30)" },
-                  content: { type: Type.STRING, description: "เนื้อหาข่าวสาร/คอนเทนต์ที่จัดแจงอย่างสวยงามพร้อมอีโมจิ" }
+                  id: { type: Type.STRING, description: "ไอดีอ้างอิงสั้นๆ เช่น post1" },
+                  time: { type: Type.STRING, description: "เวลาโพสต์ รูปแบบ HH:MM" },
+                  content: { type: Type.STRING, description: "เนื้อหาข่าวสาร" }
                 },
                 required: ["id", "time", "content"]
-              },
-              description: "แผนโพสต์คอนเทนต์ล่วงหน้า (Scheduled Posts) แนะนำ 2 รายการตัวอย่าง"
+              }
             }
           },
           required: ["autoSignature", "autoSignatureText", "enableFormatting", "scheduledPosts"]
@@ -144,31 +311,31 @@ app.post("/api/ai/suggest", async (req, res) => {
         adminPermissions: {
           type: Type.OBJECT,
           properties: {
-            canDeleteMessages: { type: Type.BOOLEAN, description: "อนุญาตให้บอทลบข้อความสแปม/คำหยาบในกลุ่มแชต" },
-            canBanUsers: { type: Type.BOOLEAN, description: "อนุญาตให้บอทเตะ/แบนผู้ทำผิดกฎในกลุ่มแชต" },
-            canPinMessages: { type: Type.BOOLEAN, description: "อนุญาตให้บอทปักหมุดข้อความประชาสัมพันธ์/กฎในกลุ่ม" },
-            canChangeGroupInfo: { type: Type.BOOLEAN, description: "อนุญาตให้บอทแก้ไขชื่อกลุ่มหรือคำอธิบายกลุ่ม" }
+            canDeleteMessages: { type: Type.BOOLEAN },
+            canBanUsers: { type: Type.BOOLEAN },
+            canPinMessages: { type: Type.BOOLEAN },
+            canChangeGroupInfo: { type: Type.BOOLEAN }
           },
           required: ["canDeleteMessages", "canBanUsers", "canPinMessages", "canChangeGroupInfo"]
         },
         privacySettings: {
           type: Type.OBJECT,
           properties: {
-            allowDirectMessages: { type: Type.BOOLEAN, description: "อนุญาตให้สมาชิกทักมาคุยกับบอทแบบส่วนตัวตัวต่อตัว" },
-            groupPrivacyMode: { type: Type.BOOLEAN, description: "โหมดแชร์สิทธิ์: true เพื่อเปิดให้อ่านเฉพาะคำสั่งที่นำหน้าด้วยสแลช, false เพื่อให้อ่านทุกข้อความ (จำเป็นสำหรับการสแกนสแปม)" },
-            showPublicStats: { type: Type.BOOLEAN, description: "แสดงข้อมูลสถิติจำนวนข้อความสาธารณะหน้าแอดมินบอท" },
-            hideBotCreator: { type: Type.BOOLEAN, description: "ซ่อนข้อมูลผู้สร้าง/แอดมินสูงสุดเพื่อความปลอดภัยเป็นส่วนตัว" }
+            allowDirectMessages: { type: Type.BOOLEAN },
+            groupPrivacyMode: { type: Type.BOOLEAN },
+            showPublicStats: { type: Type.BOOLEAN },
+            hideBotCreator: { type: Type.BOOLEAN }
           },
           required: ["allowDirectMessages", "groupPrivacyMode", "showPublicStats", "hideBotCreator"]
         },
         externalApis: {
           type: Type.OBJECT,
           properties: {
-            webhookUrl: { type: Type.STRING, description: "ที่อยู่ Webhook ของลูกค้า (ตัวอย่างเช่น https://api.yourdomain.com/webhook-tele)" },
-            googleSheetsUrl: { type: Type.STRING, description: "ลิงก์ Google Sheets สำหรับจัดเก็บสลิปหรือข้อมูลลูกค้า" },
-            customApiUrl: { type: Type.STRING, description: "ลิงก์เชื่อมต่อ API เช็คสต๊อกสินค้าภายนอก" },
-            apiAuthToken: { type: Type.STRING, description: "คีย์ Token สำหรับเข้าถึง API ภายนอกอย่างปลอดภัย" },
-            sendLeadsToApi: { type: Type.BOOLEAN, description: "ส่งต่อคำขอซื้อหรือข้อมูลผู้กรอกข้อความเข้าสู่ API อัตโนมัติ" }
+            webhookUrl: { type: Type.STRING },
+            googleSheetsUrl: { type: Type.STRING },
+            customApiUrl: { type: Type.STRING },
+            apiAuthToken: { type: Type.STRING },
+            sendLeadsToApi: { type: Type.BOOLEAN }
           },
           required: ["webhookUrl", "googleSheetsUrl", "customApiUrl", "apiAuthToken", "sendLeadsToApi"]
         }
@@ -176,23 +343,31 @@ app.post("/api/ai/suggest", async (req, res) => {
       required: ["name", "platform", "botSettings", "groupSettings", "channelSettings", "adminPermissions", "privacySettings", "externalApis"]
     };
 
-    const response = await aiClient.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: `กรุณาออกแบบการตั้งค่าบอทในสไตล์: "${prompt}"`,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: responseSchema,
-      },
-    });
+    if (geminiKey) {
+      const aiClient = getGeminiClient(geminiKey);
+      const response = await aiClient.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: `กรุณาออกแบบการตั้งค่าบอทในสไตล์: "${prompt}"`,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: responseSchema,
+        },
+      });
 
-    const configText = response.text;
-    if (!configText) {
-      throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+      const configText = response.text;
+      if (!configText) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+      return res.json(JSON.parse(configText.trim()));
+    } else if (openaiKey) {
+      const openaiPrompt = `กรุณาตอบกลับในรูปแบบ JSON ตาม Schema นี้เท่านั้น:\n${JSON.stringify(responseSchema, null, 2)}\n\nคำขอออกแบบบอทคือ: "${prompt}"`;
+      const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
+      return res.json(JSON.parse(reply.trim()));
+    } else {
+      // Offline mode
+      console.log("ℹ️ suggest API: Offline simulation active.");
+      const mockConfig = generateMockSuggest(prompt);
+      return res.json(mockConfig);
     }
-
-    const configJson = JSON.parse(configText.trim());
-    res.json(configJson);
   } catch (error: any) {
     console.error("AI suggest error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการประมวลผลด้วย AI" });
@@ -207,7 +382,7 @@ app.post("/api/ai/translate", async (req, res) => {
       return res.status(400).json({ error: "โปรดระบุข้อความที่ต้องการแปล" });
     }
 
-    const aiClient = getAi();
+    const { geminiKey, openaiKey } = getKeys(req);
     const targetLang = targetLanguage || "ภาษาไทย";
 
     const systemInstruction = `คุณคือระบบตรวจจับและแปลภาษาอัจฉริยะ (AI Language Detector & Translator)
@@ -222,29 +397,37 @@ app.post("/api/ai/translate", async (req, res) => {
       type: Type.OBJECT,
       properties: {
         detectedLanguage: { type: Type.STRING, description: "ชื่อภาษาที่ตรวจจับได้ภาษาไทย เช่น ภาษาอังกฤษ, ภาษาญี่ปุ่น, ภาษาจีน" },
-        needsTranslation: { type: Type.BOOLEAN, description: "มีผลต้องแปลหรือไม่ (ถ้าเป็นภาษาเป้าหมายอยู่แล้วให้ตอบ false, ถ้าเป็นภาษาอื่นให้ตอบ true)" },
-        translatedText: { type: Type.STRING, description: "ข้อความที่ได้รับการแปลเป็นภาษาเป้าหมายแล้วอย่างสละสลวย เป็นธรรมชาติ และสุภาพ (หากเป็นภาษาเป้าหมายอยู่แล้วให้ใส่เป็นค่าว่าง)" }
+        needsTranslation: { type: Type.BOOLEAN, description: "มีผลต้องแปลหรือไม่" },
+        translatedText: { type: Type.STRING, description: "ข้อความที่ได้รับการแปลเป็นภาษาเป้าหมายแล้วอย่างสละสลวย" }
       },
       required: ["detectedLanguage", "needsTranslation", "translatedText"]
     };
 
-    const response = await aiClient.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: `กรุณาตรวจจับภาษาและแปลข้อความนี้เป็น "${targetLang}": "${text}"`,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: responseSchema,
-      }
-    });
+    if (geminiKey) {
+      const aiClient = getGeminiClient(geminiKey);
+      const response = await aiClient.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: `กรุณาตรวจจับภาษาและแปลข้อความนี้เป็น "${targetLang}": "${text}"`,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: responseSchema,
+        }
+      });
 
-    const resultJsonStr = response.text;
-    if (!resultJsonStr) {
-      throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+      const resultJsonStr = response.text;
+      if (!resultJsonStr) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+      return res.json(JSON.parse(resultJsonStr.trim()));
+    } else if (openaiKey) {
+      const openaiPrompt = `กรุณาตรวจสอบข้อความและส่ง JSON ตามสกีมา:\n${JSON.stringify(responseSchema, null, 2)}\n\nแปลข้อความนี้เป็น "${targetLang}": "${text}"`;
+      const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
+      return res.json(JSON.parse(reply.trim()));
+    } else {
+      // Offline mode
+      console.log("ℹ️ translate API: Offline simulation active.");
+      const mockResult = mockTranslate(text);
+      return res.json(mockResult);
     }
-
-    const resultJson = JSON.parse(resultJsonStr.trim());
-    res.json(resultJson);
   } catch (error: any) {
     console.error("AI translate error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการแปลภาษาด้วย AI" });
@@ -259,39 +442,79 @@ app.post("/api/ai/chat", async (req, res) => {
       return res.status(400).json({ error: "กรุณาส่งข้อความ" });
     }
 
-    const aiClient = getAi();
-    const systemPrompt = config.botSettings.aiPrompt || "You are a helpful Telegram Bot.";
-    
-    // Format history for chat
-    const formattedHistory = (chatHistory || []).map((h: any) => {
-      return {
-        role: h.sender === "user" ? "user" : "model",
-        parts: [{ text: h.text }]
-      };
-    });
+    const { geminiKey, openaiKey } = getKeys(req);
+    const systemPrompt = config.botSettings?.aiPrompt || "You are a helpful Telegram Bot.";
 
-    // Append the current message
-    formattedHistory.push({
-      role: "user",
-      parts: [{ text: message }]
-    });
+    if (geminiKey) {
+      const aiClient = getGeminiClient(geminiKey);
+      const formattedHistory = (chatHistory || []).map((h: any) => {
+        return {
+          role: h.sender === "user" ? "user" : "model",
+          parts: [{ text: h.text }]
+        };
+      });
 
-    const response = await aiClient.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: formattedHistory,
-      config: {
-        systemInstruction: `${systemPrompt}\n\nคำแนะนำเพิ่มเติม: คุณกำลังจำลองตัวเองเป็นบอทชื่อ "${config.name || 'บอทอัจฉริยะ'}" บนหน้าต่างแชต Telegram โปรดตอบคำถามให้กระชับ เป็นมิตร ใช้ภาษาไทยที่เหมาะสม และใส่อีโมจิตามสมควร เพื่อให้ผู้ใช้รู้สึกเหมือนแชตใน Telegram จริงๆ`,
+      formattedHistory.push({
+        role: "user",
+        parts: [{ text: message }]
+      });
+
+      const response = await aiClient.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: formattedHistory,
+        config: {
+          systemInstruction: `${systemPrompt}\n\nคำแนะนำเพิ่มเติม: คุณกำลังจำลองตัวเองเป็นบอทชื่อ "${config.name || 'บอทอัจฉริยะ'}" บนหน้าต่างแชต Telegram โปรดตอบคำถามให้กระชับ เป็นมิตร ใช้ภาษาไทยที่เหมาะสม และใส่อีโมจิตามสมควร`,
+        }
+      });
+
+      return res.json({ reply: response.text || "ขออภัยด้วยครับ ดูเหมือนระบบขัดข้องไปครู่หนึ่ง" });
+    } else if (openaiKey) {
+      const formattedMessages = (chatHistory || []).map((h: any) => {
+        return {
+          role: h.sender === "user" ? "user" : "assistant",
+          content: h.text
+        };
+      });
+      formattedMessages.push({ role: "user", content: message });
+      
+      const systemInstruction = `${systemPrompt}\n\nคุณกำลังจำลองตัวเองเป็นบอทชื่อ "${config.name || 'บอทอัจฉริยะ'}" บนหน้าต่างแชต Telegram โปรดตอบเป็นมิตร ใช้ภาษาไทยที่เหมาะสม`;
+      
+      // Call OpenAI (use general chat, disable force json for free chat responses)
+      const resOpenAi = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${openaiKey}`
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          messages: [
+            { role: "system", content: systemInstruction },
+            ...formattedMessages
+          ],
+          temperature: 0.7
+        })
+      });
+
+      if (!resOpenAi.ok) {
+        throw new Error(`OpenAI Chat Error: ${resOpenAi.statusText}`);
       }
-    });
-
-    res.json({ reply: response.text || "ขออภัยด้วยครับ ดูเหมือนระบบขัดข้องไปครู่หนึ่ง" });
+      const data = await resOpenAi.json();
+      const reply = data.choices?.[0]?.message?.content || "ขออภัยครับ เกิดข้อผิดพลาดในการแปลผลจาก OpenAI";
+      return res.json({ reply });
+    } else {
+      // Offline mode
+      console.log("ℹ️ chat API: Offline simulation active.");
+      const reply = mockChat(message, systemPrompt, config.name || "บอทอัจฉริยะ");
+      return res.json({ reply });
+    }
   } catch (error: any) {
     console.error("AI simulator chat error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการประมวลผลแชตด้วย AI" });
   }
 });
 
-// API: AI Bot Avatar Generator using Imagen (gemini-3.1-flash-lite-image)
+// API: AI Bot Avatar Generator
 app.post("/api/ai/generate-avatar", async (req, res) => {
   try {
     const { prompt } = req.body;
@@ -299,41 +522,44 @@ app.post("/api/ai/generate-avatar", async (req, res) => {
       return res.status(400).json({ error: "โปรดระบุคำอธิบายธีมหรือชื่อบอทเพื่อสร้างรูปภาพ" });
     }
 
-    const aiClient = getAi();
-    
-    // We use gemini-3.1-flash-lite-image for general image generation tasks
-    const response = await aiClient.models.generateContent({
-      model: "gemini-3.1-flash-lite-image",
-      contents: {
-        parts: [
-          {
-            text: `A clean, modern, high-quality, professional circle-friendly square logo avatar icon for a Telegram bot or business named/themed: "${prompt}". Minimalist, highly detailed vector, centered flat icon, studio lighting, beautiful color gradient background, 3D render style or clean material design.`,
-          },
-        ],
-      },
-      config: {
-        imageConfig: {
-          aspectRatio: "1:1",
-        },
-      },
-    });
+    const { geminiKey } = getKeys(req);
 
-    let imageUrl = "";
-    if (response.candidates?.[0]?.content?.parts) {
-      for (const part of response.candidates[0].content.parts) {
-        if (part.inlineData) {
-          const base64EncodeString: string = part.inlineData.data;
-          imageUrl = `data:image/png;base64,${base64EncodeString}`;
-          break;
+    if (geminiKey) {
+      const aiClient = getGeminiClient(geminiKey);
+      const response = await aiClient.models.generateContent({
+        model: "gemini-3.1-flash-lite-image",
+        contents: {
+          parts: [
+            {
+              text: `A clean, modern, high-quality, professional circle-friendly square logo avatar icon for a Telegram bot or business named/themed: "${prompt}". Minimalist, highly detailed vector, centered flat icon, studio lighting, beautiful color gradient background, 3D render style or clean material design.`,
+            },
+          ],
+        },
+        config: {
+          imageConfig: {
+            aspectRatio: "1:1",
+          },
+        },
+      });
+
+      let imageUrl = "";
+      if (response.candidates?.[0]?.content?.parts) {
+        for (const part of response.candidates[0].content.parts) {
+          if (part.inlineData) {
+            imageUrl = `data:image/png;base64,${part.inlineData.data}`;
+            break;
+          }
         }
       }
-    }
 
-    if (!imageUrl) {
-      throw new Error("โมเดลไม่ส่งข้อมูลรูปภาพกลับมา กรุณาลองปรับเปลี่ยนคำอธิบายเล็กน้อยแล้วลองใหม่อีกครั้ง");
+      if (!imageUrl) throw new Error("โมเดลไม่ส่งข้อมูลรูปภาพกลับมา");
+      return res.json({ imageUrl });
+    } else {
+      // Offline fallback
+      console.log("ℹ️ avatar API: Offline simulation active.");
+      const imageUrl = mockGenerateAvatar();
+      return res.json({ imageUrl });
     }
-
-    res.json({ imageUrl });
   } catch (error: any) {
     console.error("AI generate avatar error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการสร้างรูปภาพบอท" });

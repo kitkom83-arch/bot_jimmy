@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { Send, Bot, Users, Megaphone, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Terminal, Globe, Lock, Shield, Menu, TrendingUp, Activity } from "lucide-react";
+import { Send, Bot, Users, Megaphone, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Terminal, Globe, Lock, Shield, Menu, TrendingUp, Activity, Palette, History, Trash2, Check, Volume2, VolumeX, Download } from "lucide-react";
 import { BotConfig, ChatMessage } from "../types";
+import D3ResponseDashboard from "./D3ResponseDashboard";
+import { playSentSound, playReceivedSound, playWarningSound } from "../utils/sound";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -27,6 +29,25 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
   const [typing, setTyping] = useState(false);
   const [warnCounts, setWarnCounts] = useState<{ [userId: string]: number }>({});
 
+  // Simulator Theme customizations
+  const [wallpaper, setWallpaper] = useState<string>(() => {
+    return localStorage.getItem(`sim_wallpaper_${config.token || config.name}`) || 'telegram-classic';
+  });
+  const [bubbleStyle, setBubbleStyle] = useState<string>(() => {
+    return localStorage.getItem(`sim_bubble_${config.token || config.name}`) || 'classic';
+  });
+  const [showThemePanel, setShowThemePanel] = useState(false);
+  const [showHistoryPanel, setShowHistoryPanel] = useState(false);
+
+  // Sound controls
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    return localStorage.getItem(`sim_sound_${config.token || config.name}`) !== 'false';
+  });
+
+  const prevBotChatLengthRef = useRef(0);
+  const prevGroupChatLengthRef = useRef(0);
+  const prevChannelChatLengthRef = useRef(0);
+
   // Live analytics counters
   const [totalUsers, setTotalUsers] = useState(245);
   const [totalReplies, setTotalReplies] = useState(182);
@@ -47,6 +68,7 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
   const [showLogsPanel, setShowLogsPanel] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const lastConfigKeyRef = useRef(config.token || config.name);
 
   const addApiLog = (event: string, payload: any) => {
     if (!config.externalApis?.sendLeadsToApi) return;
@@ -61,10 +83,46 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
     ]);
   };
 
-  // Initialize and Reset Chats on config changes or Tab changes
+  // Persist Theme Customizations
   useEffect(() => {
-    // Bot Chat Initial Welcome Message
-    setBotChat([
+    localStorage.setItem(`sim_wallpaper_${config.token || config.name}`, wallpaper);
+  }, [wallpaper, config]);
+
+  useEffect(() => {
+    localStorage.setItem(`sim_bubble_${config.token || config.name}`, bubbleStyle);
+  }, [bubbleStyle, config]);
+
+  useEffect(() => {
+    localStorage.setItem(`sim_sound_${config.token || config.name}`, String(soundEnabled));
+  }, [soundEnabled, config]);
+
+  // Load chats on initial load or config change
+  useEffect(() => {
+    const currentKey = config.token || config.name;
+    lastConfigKeyRef.current = currentKey;
+
+    const storageKey = `sandbox_chat_history_${currentKey}`;
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.botChat && parsed.groupChat && parsed.channelChat) {
+          setBotChat(parsed.botChat);
+          setGroupChat(parsed.groupChat);
+          setChannelChat(parsed.channelChat);
+          prevBotChatLengthRef.current = parsed.botChat.length;
+          prevGroupChatLengthRef.current = parsed.groupChat.length;
+          prevChannelChatLengthRef.current = parsed.channelChat.length;
+          setWarnCounts({});
+          return;
+        }
+      } catch (e) {
+        console.error("Error parsing saved chat history", e);
+      }
+    }
+
+    // Default Fallback Initial Welcome Message if no history exists
+    const fallbackBotChat = [
       {
         id: "welcome-sys",
         sender: "system",
@@ -79,10 +137,11 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         text: config.botSettings.welcomeMessage || "สวัสดีครับ! ยินดีต้อนรับสู่บริการบอทอัจฉริยะ",
         timestamp: getFormattedTime()
       }
-    ]);
+    ];
+    setBotChat(fallbackBotChat);
+    prevBotChatLengthRef.current = fallbackBotChat.length;
 
-    // Group Chat Initial State
-    setGroupChat([
+    const fallbackGroupChat = [
       {
         id: "group-sys",
         sender: "system",
@@ -97,9 +156,10 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         text: "ยินดีต้อนรับทุกคนครับ กลุ่มนี้มีบอทช่วยดูแลความเรียบร้อยอยู่ด้วยนะ",
         timestamp: getFormattedTime()
       }
-    ]);
+    ];
+    setGroupChat(fallbackGroupChat);
+    prevGroupChatLengthRef.current = fallbackGroupChat.length;
 
-    // Channel Initial State
     const initPosts: ChatMessage[] = [
       {
         id: "channel-sys",
@@ -110,7 +170,6 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
       }
     ];
 
-    // Add scheduled posts as templates
     config.channelSettings.scheduledPosts.forEach((post, idx) => {
       let content = post.content;
       if (config.channelSettings.autoSignature) {
@@ -127,17 +186,99 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
     });
 
     setChannelChat(initPosts);
+    prevChannelChatLengthRef.current = initPosts.length;
     setWarnCounts({});
   }, [config]);
+
+  // Save chats on state updates
+  useEffect(() => {
+    const currentKey = config.token || config.name;
+    if (lastConfigKeyRef.current !== currentKey) {
+      // Skip saving intermediate state during config load transitions
+      return;
+    }
+    if (botChat.length === 0 && groupChat.length === 0 && channelChat.length === 0) return;
+
+    const storageKey = `sandbox_chat_history_${currentKey}`;
+    localStorage.setItem(storageKey, JSON.stringify({
+      botChat,
+      groupChat,
+      channelChat
+    }));
+  }, [botChat, groupChat, channelChat, config]);
 
   // Scroll to bottom whenever messages are added
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [botChat, groupChat, channelChat, typing]);
 
+  // Play dynamic synthesized sound effects on new messages
+  useEffect(() => {
+    if (soundEnabled && botChat.length > prevBotChatLengthRef.current) {
+      const lastMsg = botChat[botChat.length - 1];
+      if (lastMsg) {
+        if (lastMsg.sender === "user") {
+          playSentSound();
+        } else if (lastMsg.sender === "bot") {
+          playReceivedSound();
+        } else if (lastMsg.sender === "system" && lastMsg.text.includes("🔒")) {
+          playWarningSound();
+        }
+      }
+    }
+    prevBotChatLengthRef.current = botChat.length;
+  }, [botChat, soundEnabled]);
+
+  useEffect(() => {
+    if (soundEnabled && groupChat.length > prevGroupChatLengthRef.current) {
+      const lastMsg = groupChat[groupChat.length - 1];
+      if (lastMsg) {
+        if (lastMsg.sender === "user") {
+          playSentSound();
+        } else if (lastMsg.sender === "bot") {
+          playReceivedSound();
+        } else if (lastMsg.sender === "system" && (lastMsg.text.includes("ลบ") || lastMsg.text.includes("🚫") || lastMsg.text.includes("⚠️"))) {
+          playWarningSound();
+        }
+      }
+    }
+    prevGroupChatLengthRef.current = groupChat.length;
+  }, [groupChat, soundEnabled]);
+
+  useEffect(() => {
+    if (soundEnabled && channelChat.length > prevChannelChatLengthRef.current) {
+      const lastMsg = channelChat[channelChat.length - 1];
+      if (lastMsg) {
+        if (lastMsg.sender === "user") {
+          playSentSound();
+        } else if (lastMsg.sender === "bot") {
+          playReceivedSound();
+        }
+      }
+    }
+    prevChannelChatLengthRef.current = channelChat.length;
+  }, [channelChat, soundEnabled]);
+
   const getFormattedTime = () => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
+  const handleExportConfig = () => {
+    try {
+      const dataStr = JSON.stringify(config, null, 2);
+      const blob = new Blob([dataStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${(config.name || "bot_config").toLowerCase().replace(/\s+/g, "_")}_config.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Failed to export config", err);
+    }
   };
 
   // Watch typing in input box to show/hide dynamic floating widgets (Commands/Inline queries)
@@ -598,7 +739,9 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 text: textToSend,
-                targetLanguage: autoTranslation.targetLanguage || "ภาษาไทย"
+                targetLanguage: autoTranslation.targetLanguage || "ภาษาไทย",
+                geminiApiKey: config.externalApis?.geminiApiKey,
+                openaiApiKey: config.externalApis?.openaiApiKey
               })
             })
               .then(res => res.json())
@@ -724,6 +867,54 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
     cmd => cmd.command.toLowerCase().includes(commandWord) || cmd.description.toLowerCase().includes(commandWord)
   );
 
+  const getWallpaperClass = () => {
+    switch (wallpaper) {
+      case 'telegram-classic':
+        return 'bg-[#0e1621]';
+      case 'midnight-dark':
+        return 'bg-[#09090b]';
+      case 'warm-sunset':
+        return 'bg-gradient-to-tr from-[#1a0e0e] via-[#110e1a] to-[#0a141d]';
+      case 'neon-cyber':
+        return 'bg-[#06030b]';
+      default:
+        return 'bg-black/40';
+    }
+  };
+
+  const getBubbleClass = (isSelf: boolean) => {
+    let styleClass = "";
+    switch (bubbleStyle) {
+      case 'capsule':
+        styleClass = "rounded-3xl";
+        break;
+      case 'sharp':
+        styleClass = "rounded-none";
+        break;
+      case 'glass':
+        styleClass = "rounded-2xl backdrop-blur-md";
+        break;
+      case 'classic':
+      default:
+        styleClass = "rounded-2xl";
+        break;
+    }
+
+    if (bubbleStyle === 'glass') {
+      if (isSelf) {
+        return `${styleClass} bg-indigo-500/20 border border-indigo-500/40 text-slate-100 ${isSelf ? 'rounded-tr-none' : 'rounded-tl-none'}`;
+      } else {
+        return `${styleClass} bg-white/5 border border-white/10 text-slate-100 ${isSelf ? 'rounded-tr-none' : 'rounded-tl-none'}`;
+      }
+    } else {
+      if (isSelf) {
+        return `${styleClass} bg-indigo-600 text-white ${isSelf ? 'rounded-tr-none' : 'rounded-tl-none'}`;
+      } else {
+        return `${styleClass} bg-[#16161A] text-slate-100 border border-white/5 ${isSelf ? 'rounded-tr-none' : 'rounded-tl-none'}`;
+      }
+    }
+  };
+
   return (
     <div className="bg-[#111114] border border-white/5 rounded-2xl overflow-hidden shadow-md flex flex-col h-[650px] relative">
       {/* Simulator Head Nav */}
@@ -755,7 +946,52 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
           </div>
         </div>
         
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {/* Sound mute/unmute button */}
+          <button
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${soundEnabled ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}`}
+            title={soundEnabled ? "เปิดเสียงแจ้งเตือน (คลิกเพื่อปิดเสียง)" : "ปิดเสียงแจ้งเตือน (คลิกเพื่อเปิดเสียง)"}
+          >
+            {soundEnabled ? (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden sm:inline">เปิดเสียง</span>
+              </>
+            ) : (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                <span className="hidden sm:inline">ปิดเสียง</span>
+              </>
+            )}
+          </button>
+
+          {/* Theme Customizer button */}
+          <button
+            onClick={() => {
+              setShowThemePanel(!showThemePanel);
+              setShowHistoryPanel(false);
+            }}
+            className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${showThemePanel ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'}`}
+            title="ปรับแต่งธีม Wallpaper และสไตล์ข้อความ"
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">ธีมแชต</span>
+          </button>
+
+          {/* History viewer button */}
+          <button
+            onClick={() => {
+              setShowHistoryPanel(!showHistoryPanel);
+              setShowThemePanel(false);
+            }}
+            className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${showHistoryPanel ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'}`}
+            title="ดูประวัติแชต Sandbox ย้อนหลัง"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">ประวัติแชต</span>
+          </button>
+
           {config.externalApis?.sendLeadsToApi && (
             <button
               onClick={() => setShowLogsPanel(!showLogsPanel)}
@@ -766,6 +1002,16 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
               <span>มอนิเตอร์ API ({apiLogs.length})</span>
             </button>
           )}
+
+          {/* Export configuration button */}
+          <button
+            onClick={handleExportConfig}
+            className="text-gray-400 hover:text-white hover:bg-white/5 p-1.5 rounded-lg transition-all text-xs flex items-center gap-1 cursor-pointer border border-transparent hover:border-white/5"
+            title="ส่งออกการตั้งค่าบอทปัจจุบันเป็นไฟล์ JSON"
+          >
+            <Download className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden sm:inline">ส่งออก JSON</span>
+          </button>
 
           <button 
             onClick={handleResetChat} 
@@ -778,6 +1024,154 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
           </button>
         </div>
       </div>
+
+      {/* Theme Customizer Panel Overlay */}
+      {showThemePanel && (
+        <div className="absolute top-[62px] left-3 right-3 bg-[#16161A]/95 backdrop-blur-md border border-white/10 rounded-2xl p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-top-4 duration-200 text-left">
+          <div className="flex items-center justify-between border-b border-white/5 pb-2 mb-3">
+            <span className="text-xs font-bold text-indigo-400 flex items-center gap-1.5">
+              <Palette className="w-4 h-4" /> ปรับแต่งหน้าต่างแชตจำลอง (Simulator Theme)
+            </span>
+            <button onClick={() => setShowThemePanel(false)} className="text-gray-500 hover:text-white text-xs cursor-pointer">✕ ปิด</button>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            {/* Wallpaper selection */}
+            <div>
+              <span className="block text-[11px] font-bold text-gray-400 mb-2">วอลเปเปอร์พื้นหลัง (Wallpaper)</span>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'telegram-classic', name: 'Telegram Classic', bg: 'bg-[#0e1621]' },
+                  { id: 'midnight-dark', name: 'Midnight Solid', bg: 'bg-[#09090b]' },
+                  { id: 'warm-sunset', name: 'Warm Sunset', bg: 'bg-gradient-to-tr from-[#1a0e0e] via-[#110e1a] to-[#0a141d]' },
+                  { id: 'neon-cyber', name: 'Cyberpunk Glow', bg: 'bg-[#06030b]' }
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setWallpaper(item.id)}
+                    className={`p-2 rounded-xl border text-[10px] font-bold flex flex-col items-center gap-1 transition-all cursor-pointer ${wallpaper === item.id ? 'border-indigo-500 bg-indigo-500/10 text-white' : 'border-white/5 bg-black/20 text-gray-400 hover:text-white hover:border-white/10'}`}
+                  >
+                    <div className={`w-full h-5 rounded-md ${item.bg} border border-white/10`} />
+                    <span>{item.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Bubble style selection */}
+            <div>
+              <span className="block text-[11px] font-bold text-gray-400 mb-2">สไตล์กล่องข้อความ (Bubble Style)</span>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'classic', name: 'Rounded Classic' },
+                  { id: 'capsule', name: 'Pill Capsule' },
+                  { id: 'sharp', name: 'Modern Sharp' },
+                  { id: 'glass', name: 'Glassmorphism' }
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setBubbleStyle(item.id)}
+                    className={`p-2 rounded-xl border text-[10px] font-bold flex items-center justify-between transition-all cursor-pointer ${bubbleStyle === item.id ? 'border-indigo-500 bg-indigo-500/10 text-white' : 'border-white/5 bg-black/20 text-gray-400 hover:text-white hover:border-white/10'}`}
+                  >
+                    <span>{item.name}</span>
+                    {bubbleStyle === item.id && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Sound test and control section */}
+          <div className="border-t border-white/5 mt-4 pt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-gray-400">ทดสอบเสียงประกอบ (Sound Effects):</span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${soundEnabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-500/10 text-gray-400'}`}>
+                {soundEnabled ? "เปิดใช้งาน" : "ปิดใช้งาน"}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => playSentSound()}
+                className="bg-white/5 hover:bg-white/10 text-gray-300 text-[10px] font-bold px-2.5 py-1.5 rounded-xl border border-white/5 transition-all cursor-pointer flex items-center gap-1"
+                title="ทดสอบเสียงส่งข้อความ"
+              >
+                🔊 ส่งข้อความ
+              </button>
+              <button
+                type="button"
+                onClick={() => playReceivedSound()}
+                className="bg-white/5 hover:bg-white/10 text-gray-300 text-[10px] font-bold px-2.5 py-1.5 rounded-xl border border-white/5 transition-all cursor-pointer flex items-center gap-1"
+                title="ทดสอบเสียงรับข้อความ / บอทตอบกลับ"
+              >
+                🔊 บอทตอบกลับ
+              </button>
+              <button
+                type="button"
+                onClick={() => playWarningSound()}
+                className="bg-white/5 hover:bg-white/10 text-gray-300 text-[10px] font-bold px-2.5 py-1.5 rounded-xl border border-white/5 transition-all cursor-pointer flex items-center gap-1"
+                title="ทดสอบเสียงแจ้งเตือนข้อผิดพลาด / ตรวจพบสแปม"
+              >
+                🔊 ตรวจพบสแปม/เตือน
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* History Menu Panel Overlay */}
+      {showHistoryPanel && (
+        <div className="absolute top-[62px] left-3 right-3 bg-[#16161A]/95 backdrop-blur-md border border-white/10 rounded-2xl p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-top-4 duration-200 text-left">
+          <div className="flex items-center justify-between border-b border-white/5 pb-2 mb-3">
+            <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+              <History className="w-4 h-4" /> เมนูประวัติแชตย้อนหลัง (Sandbox Chat Histories)
+            </span>
+            <button onClick={() => setShowHistoryPanel(false)} className="text-gray-500 hover:text-white text-xs cursor-pointer">✕ ปิด</button>
+          </div>
+          <p className="text-[11px] text-gray-400 leading-relaxed mb-3">
+            ระบบทำการบันทึกทุกแชตที่คุณพิมพ์คุยกับบอทตัวนี้ไว้ใน LocalStorage เพื่อให้จำลองข้อความต่อได้ทันทีแม้จะปิดหรือรีเฟรชหน้าเว็บ
+          </p>
+          <div className="bg-[#111114] rounded-xl p-3 border border-white/5 space-y-2 mb-3 max-h-[120px] overflow-y-auto font-sans">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-gray-400">บอทแชตส่วนตัว (Direct Chat):</span>
+              <span className="font-mono font-bold text-indigo-400">{botChat.length} ข้อความ</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-gray-400">ห้องแชตกลุ่ม (Group Chat):</span>
+              <span className="font-mono font-bold text-indigo-400">{groupChat.length} ข้อความ</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-gray-400">ช่องบรอดแคสต์ (Channel Chat):</span>
+              <span className="font-mono font-bold text-indigo-400">{channelChat.length} ข้อความ</span>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                handleResetChat();
+                setShowHistoryPanel(false);
+              }}
+              className="flex-1 bg-white/5 hover:bg-white/10 text-gray-300 text-[11px] font-bold py-2.5 rounded-xl transition-all border border-white/5 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>รีเซ็ตแชตเริ่มต้น</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const currentKey = config.token || config.name;
+                localStorage.removeItem(`sandbox_chat_history_${currentKey}`);
+                handleResetChat();
+                setShowHistoryPanel(false);
+              }}
+              className="flex-1 bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 text-[11px] font-bold py-2.5 rounded-xl transition-all border border-rose-500/20 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>ลบประวัติ LocalStorage</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Simulator Environment Selector tabs */}
       <div className="bg-[#111114]/80 border-b border-white/5 px-2.5 py-1.5 flex gap-1 shadow-inner">
@@ -838,7 +1232,7 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
       )}
 
       {/* Main Chat Area */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-black/40 custom-scrollbar">
+      <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar transition-all duration-300 ${getWallpaperClass()}`}>
         {activeTab === 'analytics' ? (
           <div className="space-y-4 text-left">
             {/* 3 Metric cards in a grid */}
@@ -913,42 +1307,8 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
               </div>
             </div>
 
-            {/* Chart 2: BarChart for message processing */}
-            <div className="bg-[#16161A] border border-white/5 p-3.5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-1.5 h-3 bg-emerald-500 rounded-full" />
-                  <span className="text-xs font-bold text-slate-200">อัตราการตอบกลับและปริมาณข้อความต่อวัน</span>
-                </div>
-                <span className="text-[9px] text-gray-500 font-mono">หน่วย: ครั้ง (Messages)</span>
-              </div>
-              <div className="h-[140px] w-full font-sans text-[10px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart 
-                    data={[
-                      { day: "Mon", received: 110, replied: 98 },
-                      { day: "Tue", received: 125, replied: 115 },
-                      { day: "Wed", received: 140, replied: 130 },
-                      { day: "Thu", received: 118, replied: 108 },
-                      { day: "Fri", received: 155, replied: 142 },
-                      { day: "Sat", received: 170, replied: 158 },
-                      { day: "Sun (Today)", received: 135 + (totalReplies - 182), replied: totalReplies },
-                    ]} 
-                    margin={{ top: 5, right: 5, left: -25, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                    <XAxis dataKey="day" stroke="#71717a" tickLine={false} axisLine={false} />
-                    <YAxis stroke="#71717a" tickLine={false} axisLine={false} />
-                    <Tooltip 
-                      contentStyle={{ backgroundColor: '#111114', borderColor: '#27272a', borderRadius: '12px', fontSize: '10px' }} 
-                    />
-                    <Legend iconType="circle" wrapperStyle={{ fontSize: '9px', marginTop: '5px' }} />
-                    <Bar dataKey="received" name="ข้อความเข้า (Received)" fill="#4b5563" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="replied" name="บอทตอบกลับ (Replied)" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+            {/* Chart 2: Custom D3 Interactive area/line graph for bot responses */}
+            <D3ResponseDashboard totalReplies={totalReplies} />
 
             {/* Chart 3: PieChart for filtered messages */}
             <div className="bg-[#16161A] border border-white/5 p-3.5 rounded-2xl space-y-2">
@@ -1044,7 +1404,7 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
                       </div>
                     )}
 
-                    <div className={`rounded-2xl px-3.5 py-2.5 shadow-xs transition-all ${isSelf ? 'bg-indigo-600 text-white rounded-tr-none' : 'bg-[#16161A] text-slate-100 rounded-tl-none border border-white/5'}`}>
+                    <div className={`px-3.5 py-2.5 shadow-xs transition-all duration-300 ${getBubbleClass(isSelf)}`}>
                       {!isSelf && (
                         <div className="text-[10px] font-bold text-indigo-400 mb-0.5">
                           {msg.senderName}

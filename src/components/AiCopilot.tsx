@@ -3,10 +3,11 @@ import { Sparkles, Loader2, ArrowRight } from "lucide-react";
 import { BotConfig } from "../types";
 
 interface AiCopilotProps {
+  activeBot?: BotConfig;
   onSuggest: (config: BotConfig) => void;
 }
 
-export default function AiCopilot({ onSuggest }: AiCopilotProps) {
+export default function AiCopilot({ activeBot, onSuggest }: AiCopilotProps) {
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,11 +36,16 @@ export default function AiCopilot({ onSuggest }: AiCopilotProps) {
       const response = await fetch("/api/ai/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: customPrompt }),
+        body: JSON.stringify({
+          prompt: customPrompt,
+          geminiApiKey: activeBot?.externalApis?.geminiApiKey,
+          openaiApiKey: activeBot?.externalApis?.openaiApiKey
+        }),
       });
 
       if (!response.ok) {
-        throw new Error("ระบบ AI ขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData?.error || "ระบบ AI ขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง");
       }
 
       const data = await response.json();

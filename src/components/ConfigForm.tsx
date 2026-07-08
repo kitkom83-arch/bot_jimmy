@@ -14,6 +14,44 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
   const [avatarError, setAvatarError] = useState("");
   const [importStatus, setImportStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({ type: null, message: "" });
 
+  const [tokenChecking, setTokenChecking] = useState(false);
+  const [tokenStatus, setTokenStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({ type: null, message: "" });
+
+  const handleValidateToken = async () => {
+    if (!config.token.trim()) {
+      setTokenStatus({ type: 'error', message: "กรุณากรอกรหัส Bot Token ก่อนทำการตรวจสอบครับ" });
+      return;
+    }
+    setTokenChecking(true);
+    setTokenStatus({ type: null, message: "" });
+    try {
+      const response = await fetch(`https://api.telegram.org/bot${config.token.trim()}/getMe`);
+      const data = await response.json();
+      if (data.ok) {
+        setTokenStatus({
+          type: 'success',
+          message: `🟢 เชื่อมต่อสำเร็จ! บอทชื่อ: "${data.result.first_name}" (@${data.result.username})`
+        });
+        // Auto fill bot name if default or empty
+        if (!config.name || config.name === "My Custom Bot" || config.name === "Jimmy Bot") {
+          onChange({ ...config, name: data.result.first_name });
+        }
+      } else {
+        setTokenStatus({
+          type: 'error',
+          message: `❌ เชื่อมต่อล้มเหลว: ${data.description || "รหัสโทเค็นไม่ถูกต้อง"}`
+        });
+      }
+    } catch (err: any) {
+      setTokenStatus({
+        type: 'error',
+        message: "❌ เกิดปัญหาในการเชื่อมต่อ (อาจมีปัญหากับเครือข่ายอินเทอร์เน็ตของคุณ หรือโทเค็นหมดอายุ)"
+      });
+    } finally {
+      setTokenChecking(false);
+    }
+  };
+
   const [newMediaName, setNewMediaName] = useState("");
   const [newMediaUrl, setNewMediaUrl] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -124,7 +162,11 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
       const response = await fetch("/api/ai/generate-avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: avatarPrompt }),
+        body: JSON.stringify({
+          prompt: avatarPrompt,
+          geminiApiKey: config.externalApis?.geminiApiKey,
+          openaiApiKey: config.externalApis?.openaiApiKey
+        }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -426,16 +468,49 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-400 mb-1.5 flex items-center gap-1">
-                  รหัส Bot Token (จาก @BotFather)
+                <label className="block text-xs font-bold text-gray-400 mb-1.5 flex items-center justify-between">
+                  <span>รหัส Bot Token (จาก @BotFather)</span>
+                  {tokenStatus.type && (
+                    <span className={`text-[10px] font-bold ${tokenStatus.type === 'success' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {tokenStatus.type === 'success' ? "เชื่อมต่อถูกต้อง" : "เกิดข้อผิดพลาด"}
+                    </span>
+                  )}
                 </label>
-                <input
-                  type="text"
-                  className="w-full bg-black/40 border border-white/5 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-xs text-indigo-400 font-mono focus:outline-none transition-all"
-                  placeholder="เช่น 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
-                  value={config.token}
-                  onChange={(e) => updateGeneral({ token: e.target.value })}
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    className="flex-1 bg-black/40 border border-white/5 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-xs text-indigo-400 font-mono focus:outline-none transition-all"
+                    placeholder="เช่น 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"
+                    value={config.token}
+                    onChange={(e) => {
+                      updateGeneral({ token: e.target.value });
+                      if (tokenStatus.type) setTokenStatus({ type: null, message: "" });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleValidateToken}
+                    disabled={tokenChecking || !config.token.trim()}
+                    className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                  >
+                    {tokenChecking ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>กำลังเช็ค...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>ตรวจสอบ Token</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                {tokenStatus.message && (
+                  <p className={`text-[10px] mt-1.5 font-semibold px-2.5 py-1.5 rounded-lg ${tokenStatus.type === 'success' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}`}>
+                    {tokenStatus.message}
+                  </p>
+                )}
                 <p className="text-[10px] text-gray-500 mt-1">ดูขั้นตอนการรับรหัสโทเค็นได้ที่แท็บ "คู่มือแนะนำ" ทางขวาได้ตลอดเวลา</p>
               </div>
 
@@ -1790,6 +1865,56 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
               <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-400 border-b border-white/5 pb-2">
                 <Globe className="w-4 h-4 text-indigo-400" />
                 เชื่อมต่อระบบ API และฐานข้อมูลภายนอก (External Integrations)
+              </div>
+
+              {/* API Keys (Gemini & OpenAI) Section */}
+              <div className="bg-indigo-500/5 border border-indigo-500/10 rounded-xl p-3.5 space-y-3">
+                <div className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  สิทธิ์การเข้าใช้งาน AI (Gemini / OpenAI API Keys)
+                </div>
+                <p className="text-[10px] text-gray-400">
+                  ระบุ API Key ของคุณเพื่อเปิดใช้งานฟีเจอร์ AI แบบเต็มระบบในหน้าจำลอง เช่น การพูดคุย, การแนะนำคำสั่ง, หรือสร้างภาพโปรไฟล์บอท 
+                  <span className="text-amber-400/80 font-semibold block mt-1">💡 หากไม่ได้ใส่คีย์ ระบบจะสลับเข้าสู่ "โหมดจำลองออฟไลน์" โดยอัตโนมัติ เพื่อให้ทดลองใช้ได้ทันทีโดยไม่ต้องตั้งค่า!</span>
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1 flex items-center justify-between">
+                      <span>Gemini API Key</span>
+                      {config.externalApis?.geminiApiKey ? (
+                        <span className="text-[9px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded-full">เปิดใช้ระบบจริง</span>
+                      ) : (
+                        <span className="text-[9px] text-slate-400 bg-slate-500/10 px-1.5 py-0.5 rounded-full">ใช้โหมดออฟไลน์</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      className="w-full bg-black/40 border border-white/5 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none transition-all"
+                      placeholder="AI Studio API Key (AI_...)"
+                      value={config.externalApis?.geminiApiKey ?? ""}
+                      onChange={(e) => updateExternalApis({ geminiApiKey: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1 flex items-center justify-between">
+                      <span>OpenAI API Key</span>
+                      {config.externalApis?.openaiApiKey ? (
+                        <span className="text-[9px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded-full">เปิดใช้ระบบจริง</span>
+                      ) : (
+                        <span className="text-[9px] text-slate-400 bg-slate-500/10 px-1.5 py-0.5 rounded-full">ใช้โหมดออฟไลน์</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      className="w-full bg-black/40 border border-white/5 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none transition-all"
+                      placeholder="OpenAI API Key (sk-...)"
+                      value={config.externalApis?.openaiApiKey ?? ""}
+                      onChange={(e) => updateExternalApis({ openaiApiKey: e.target.value })}
+                    />
+                  </div>
+                </div>
               </div>
               
               <div className="space-y-3.5">
