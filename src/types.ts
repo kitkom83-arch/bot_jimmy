@@ -1,0 +1,132 @@
+export interface BotConfig {
+  name: string;
+  token: string;
+  platform: 'bot' | 'group' | 'channel' | 'all';
+  avatarUrl?: string; // URL or Base64 of generated bot profile image
+  
+  // Bot (Direct Chat) settings
+  botSettings: {
+    welcomeMessage: string;
+    enableAiAssistant: boolean;
+    aiPrompt: string;
+    keyboards: Array<{
+      text: string;
+      response: string;
+    }>;
+    autoReplies: Array<{
+      keyword: string;
+      reply: string;
+      imageUrl?: string;
+    }>;
+  };
+
+  // 4 Core Telegram Features (APIBot commands, Bot buttons, Bot menu, Inline queries)
+  botCommands?: Array<{
+    command: string;
+    description: string;
+    reply: string;
+  }>;
+  botButtons?: {
+    inlineButtons: Array<{
+      text: string;
+      url?: string;
+      reply?: string;
+    }>;
+    replyKeyboard: Array<{
+      text: string;
+      reply: string;
+    }>;
+  };
+  botMenuButton?: {
+    type: 'commands' | 'web_app' | 'default';
+    text: string; // for web_app
+    url: string; // for web_app
+  };
+  inlineQuerySettings?: {
+    enableInline: boolean;
+    placeholder: string;
+    results: Array<{
+      id: string;
+      title: string;
+      description: string;
+      content: string;
+    }>;
+  };
+
+  // Group settings
+  groupSettings: {
+    welcomeNewMember: boolean;
+    welcomeMessage: string;
+    antiSpam: {
+      blockLinks: boolean;
+      blockSwearWords: boolean;
+      warnLimit: number;
+    };
+    rulesAnnouncement: string;
+    rulesInterval: number; // in hours, 0 to disable
+    customCommands: Array<{
+      command: string; // e.g., /rules, /help
+      reply: string;
+    }>;
+    autoTranslation?: {
+      enable: boolean;
+      targetLanguage: string;
+    };
+  };
+
+  // Channel settings
+  channelSettings: {
+    autoSignature: boolean;
+    autoSignatureText: string;
+    enableFormatting: 'HTML' | 'MarkdownV2' | 'None';
+    scheduledPosts: Array<{
+      id: string;
+      time: string; // HH:MM
+      content: string;
+      imageUrl?: string;
+    }>;
+  };
+
+  // Admin permissions settings
+  adminPermissions: {
+    canDeleteMessages: boolean;
+    canBanUsers: boolean;
+    canPinMessages: boolean;
+    canChangeGroupInfo: boolean;
+  };
+
+  // Privacy Settings
+  privacySettings: {
+    allowDirectMessages: boolean;
+    groupPrivacyMode: boolean; // true = only read command, false = read all message (for spam check)
+    showPublicStats: boolean;
+    hideBotCreator: boolean;
+  };
+
+  // External APIs Config
+  externalApis: {
+    webhookUrl: string;
+    googleSheetsUrl: string;
+    customApiUrl: string;
+    apiAuthToken: string;
+    sendLeadsToApi: boolean;
+  };
+
+  // Media Library for auto-messages, welcomes, and scheduled posts
+  mediaLibrary?: Array<{
+    id: string;
+    name: string;
+    url: string; // Base64 or URL
+    type: string;
+  }>;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'user' | 'bot' | 'system';
+  senderName: string;
+  text: string;
+  timestamp: string;
+  inlineButtons?: string[];
+  imageUrl?: string;
+}
