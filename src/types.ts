@@ -72,6 +72,13 @@ export interface BotConfig {
       enable: boolean;
       targetLanguage: string;
     };
+    keywordMonitoring?: {
+      enable: boolean;
+      keywords: string[];
+      notificationType: 'email' | 'bot_message' | 'both';
+      adminEmail?: string;
+      alertThreshold?: number;
+    };
   };
 
   // Channel settings
@@ -121,6 +128,20 @@ export interface BotConfig {
     url: string; // Base64 or URL
     type: string;
   }>;
+
+  // Marketing & Referral Rewards Settings
+  marketingSettings?: {
+    enableMilestoneNotifications: boolean;
+    milestones: Array<{
+      pointsThreshold: number;
+      message: string;
+    }>;
+    campaignName?: string;
+    rewardPointsPerInvite?: number;
+    challengeQuestion?: string;
+    challengeAnswer?: string;
+    challengeActive?: boolean;
+  };
 }
 
 export interface ChatMessage {
@@ -158,5 +179,11 @@ export interface UserAccount {
   isActive: boolean;
   botLimit: number;
   createdAt: string;
+  
+  // Referral System Fields
+  points?: number;
+  referralCode?: string;
+  referralsCount?: number;
+  referredBy?: string;
 }
 

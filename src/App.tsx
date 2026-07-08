@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Bot, Sparkles, Terminal, FileCode, CheckCircle2, BookOpen, Settings, Plus, Trash2, Copy, Layers, Wand2, Heart, ChevronDown, ChevronUp, Check, Sun, Moon, LogOut, Users, UserCheck } from "lucide-react";
+import { Bot, Sparkles, Terminal, FileCode, CheckCircle2, BookOpen, Settings, Plus, Trash2, Copy, Layers, Wand2, Heart, ChevronDown, ChevronUp, Check, Sun, Moon, LogOut, Users, UserCheck, Eye, Gift } from "lucide-react";
 import { BotConfig, UserAccount } from "./types";
 import AiCopilot from "./components/AiCopilot";
 import ConfigForm from "./components/ConfigForm";
@@ -8,6 +8,8 @@ import DeployGuide from "./components/DeployGuide";
 import CommandParserPlayground from "./components/CommandParserPlayground";
 import LoginScreen from "./components/LoginScreen";
 import UserManagementConsole from "./components/UserManagementConsole";
+import TemplateDetailModal from "./components/TemplateDetailModal";
+import MarketingDashboard from "./components/MarketingDashboard";
 import { botTemplates } from "./presets";
 // @ts-ignore
 import jimmyLogo from "./bot_jimmy_logo.jpg";
@@ -80,6 +82,13 @@ const defaultBotConfig: BotConfig = {
     autoTranslation: {
       enable: false,
       targetLanguage: "ภาษาไทย"
+    },
+    keywordMonitoring: {
+      enable: false,
+      keywords: ["help", "bad service", "error", "scammed"],
+      notificationType: "both",
+      adminEmail: "admin@example.com",
+      alertThreshold: 2
     }
   },
   channelSettings: {
@@ -129,10 +138,11 @@ const defaultBotConfig: BotConfig = {
 export default function App() {
   // 👥 Users Membership Management State
   const [users, setUsers] = useState<UserAccount[]>(() => {
+    let loadedUsers: UserAccount[] = [];
     try {
       const saved = localStorage.getItem("jimmy_bot_users_list");
       if (saved) {
-        return JSON.parse(saved);
+        loadedUsers = JSON.parse(saved);
       }
     } catch (e) {}
     
@@ -144,7 +154,10 @@ export default function App() {
         role: "admin",
         isActive: true,
         botLimit: 10,
-        createdAt: "7/7/2026"
+        createdAt: "7/7/2026",
+        points: 150,
+        referralsCount: 15,
+        referralCode: "admin"
       },
       {
         username: "staff1",
@@ -153,7 +166,10 @@ export default function App() {
         role: "member",
         isActive: true,
         botLimit: 3,
-        createdAt: "7/7/2026"
+        createdAt: "7/7/2026",
+        points: 40,
+        referralsCount: 4,
+        referralCode: "staff1"
       },
       {
         username: "shopowner",
@@ -162,18 +178,37 @@ export default function App() {
         role: "member",
         isActive: true,
         botLimit: 5,
-        createdAt: "7/7/2026"
+        createdAt: "7/7/2026",
+        points: 80,
+        referralsCount: 8,
+        referralCode: "shopowner"
       },
       {
         username: "demo_user",
         password: "password123",
         name: "ผู้ทดสอบระบบ (Demo User)",
         role: "member",
-        isActive: false,
+        isActive: true,
         botLimit: 1,
-        createdAt: "7/7/2026"
+        createdAt: "7/7/2026",
+        points: 10,
+        referralsCount: 1,
+        referralCode: "demouser"
       }
     ];
+
+    if (loadedUsers.length > 0) {
+      return loadedUsers.map(u => {
+        const d = defaultUsers.find(du => du.username === u.username);
+        return {
+          ...u,
+          points: u.points !== undefined ? u.points : (d?.points || 0),
+          referralsCount: u.referralsCount !== undefined ? u.referralsCount : (d?.referralsCount || 0),
+          referralCode: u.referralCode || (d?.referralCode || u.username),
+        };
+      });
+    }
+
     localStorage.setItem("jimmy_bot_users_list", JSON.stringify(defaultUsers));
     return defaultUsers;
   });
@@ -228,7 +263,13 @@ export default function App() {
     } else if (!freshUser.isActive) {
       alert(`🔒 บัญชีของคุณ "${currentUser.name}" ถูกปิดใช้งานโดยผู้ดูแลระบบสูงสุดแล้ว ระบบจะนำคุณออกจากแผงควบคุม`);
       handleLogout();
-    } else if (freshUser.botLimit !== currentUser.botLimit || freshUser.name !== currentUser.name) {
+    } else if (
+      freshUser.botLimit !== currentUser.botLimit || 
+      freshUser.name !== currentUser.name ||
+      freshUser.points !== currentUser.points ||
+      freshUser.referralsCount !== currentUser.referralsCount ||
+      freshUser.referralCode !== currentUser.referralCode
+    ) {
       setCurrentUser(freshUser);
       localStorage.setItem("jimmy_bot_logged_in_user", JSON.stringify(freshUser));
     }
@@ -250,10 +291,37 @@ export default function App() {
     localStorage.setItem("jimmy_bot_logged_in_user", JSON.stringify(user));
   };
 
-  const [rightTab, setRightTab] = useState<'simulator' | 'parser' | 'deploy'>('simulator');
-  const [mobileTab, setMobileTab] = useState<'config' | 'preview'>('config');
+  const [activeTab, setActiveTab] = useState<'config' | 'simulator' | 'parser' | 'deploy' | 'marketing'>('config');
   const [showTemplates, setShowTemplates] = useState<boolean>(true);
   const [presetMessage, setPresetMessage] = useState<string | null>(null);
+  const [selectedTemplate, setSelectedTemplate] = useState<any | null>(null);
+  const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
+
+  // Keyboard shortcut listener for tab switching (Alt + 1, Alt + 2, Alt + 3, Alt + 4, Alt + 5)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === '1') {
+          e.preventDefault();
+          setActiveTab('config');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          setActiveTab('simulator');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          setActiveTab('parser');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          setActiveTab('deploy');
+        } else if (e.key === '5') {
+          e.preventDefault();
+          setActiveTab('marketing');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
   
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -336,9 +404,8 @@ export default function App() {
       ...newConfig,
       token: activeBot.token || newConfig.token || ""
     });
-    // Jump user back to the config page or preview
-    setRightTab('simulator');
-    setMobileTab('preview'); // Auto focus preview if AI generated a config suggestion
+    // Jump user back to the preview/simulator page
+    setActiveTab('simulator');
   };
 
   const handleLoadTemplate = (templateConfig: BotConfig, templateName: string) => {
@@ -518,7 +585,7 @@ export default function App() {
                     key={index}
                     onClick={() => {
                       setActiveBotIndex(index);
-                      setMobileTab('config'); // Switch focus to config when switching bots on mobile
+                      setActiveTab('config'); // Switch focus to config when switching bots
                     }}
                     className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all border shrink-0 cursor-pointer ${
                       isActive
@@ -656,6 +723,19 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* View Details/Preview Button */}
+                    <button
+                      onClick={() => {
+                        setSelectedTemplate(tpl);
+                        setIsPreviewOpen(true);
+                      }}
+                      className="w-full bg-slate-800/50 hover:bg-slate-800 text-slate-300 hover:text-white border border-white/5 text-[11px] font-bold py-2 px-3 rounded-xl transition-all cursor-pointer text-center flex items-center justify-center gap-1.5 hover:border-white/10"
+                      title="ดูรายละเอียดบุคลิกภาพ โครงสร้างชุดคำสั่ง และแป้นพิมพ์ทั้งหมดของเทมเพลตนี้"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>ดูตัวอย่าง & บุคลิกภาพบอท</span>
+                    </button>
+
                     {/* Action Buttons */}
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
@@ -684,83 +764,122 @@ export default function App() {
           )}
         </div>
 
-        {/* Mobile Segment Tab Switcher (Visible only on mobile/tablet) */}
-        <div className="lg:hidden flex bg-[#111114]/95 backdrop-blur-md p-1 rounded-xl border border-white/5 sticky top-[73px] z-30 shadow-lg shadow-black/40">
-          <button
-            onClick={() => setMobileTab('config')}
-            className={`flex-1 py-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              mobileTab === 'config'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            ตั้งค่าบอท (Config GUI)
-          </button>
-          <button
-            onClick={() => setMobileTab('preview')}
-            className={`flex-1 py-2.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              mobileTab === 'preview'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-            พรีวิว & จำลอง (Simulator)
-          </button>
+        {/* Unified Tab Navigation Bar */}
+        <div className="bg-[#111114] p-1.5 rounded-2xl border border-white/5 shadow-lg shadow-black/40">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-1.5">
+            <button
+              onClick={() => setActiveTab('config')}
+              className={`py-3 px-4 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'config'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                  : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+              title="สลับไปหน้าตั้งค่าบอท (คีย์ลัด: Alt + 1)"
+            >
+              <Settings className="w-4 h-4 text-indigo-400" />
+              <span>⚙️ ตั้งค่า GUI</span>
+              <kbd className="hidden lg:inline-block ml-1 text-[9px] opacity-60 font-mono bg-black/30 px-1.5 py-0.5 rounded border border-white/5 text-slate-300">Alt+1</kbd>
+            </button>
+            <button
+              onClick={() => setActiveTab('simulator')}
+              className={`py-3 px-4 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'simulator'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                  : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+              title="สลับไปหน้าจำลองแชตบอท (คีย์ลัด: Alt + 2)"
+            >
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <span>💬 จำลองบอท</span>
+              <kbd className="hidden lg:inline-block ml-1 text-[9px] opacity-60 font-mono bg-black/30 px-1.5 py-0.5 rounded border border-white/5 text-slate-300">Alt+2</kbd>
+            </button>
+            <button
+              onClick={() => setActiveTab('marketing')}
+              className={`py-3 px-4 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'marketing'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                  : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+              title="สลับไปหน้าบอกต่อสะสมแต้มการตลาด (คีย์ลัด: Alt + 5)"
+            >
+              <Gift className="w-4 h-4 text-rose-400" />
+              <span>🎁 แชร์ & สะสมแต้ม</span>
+              <kbd className="hidden lg:inline-block ml-1 text-[9px] opacity-60 font-mono bg-black/30 px-1.5 py-0.5 rounded border border-white/5 text-slate-300">Alt+5</kbd>
+            </button>
+            <button
+              onClick={() => setActiveTab('parser')}
+              className={`py-3 px-4 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'parser'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                  : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+              title="สลับไปหน้าวิเคราะห์ประมวลผลคำสั่ง (คีย์ลัด: Alt + 3)"
+            >
+              <Terminal className="w-4 h-4 text-emerald-400" />
+              <span>⚡ วิเคราะห์คำสั่ง</span>
+              <kbd className="hidden lg:inline-block ml-1 text-[9px] opacity-60 font-mono bg-black/30 px-1.5 py-0.5 rounded border border-white/5 text-slate-300">Alt+3</kbd>
+            </button>
+            <button
+              onClick={() => setActiveTab('deploy')}
+              className={`py-3 px-4 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'deploy'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                  : 'text-gray-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+              title="สลับไปหน้าวิธีดีพลอยและเปิดใช้งาน (คีย์ลัด: Alt + 4)"
+            >
+              <FileCode className="w-4 h-4 text-cyan-400" />
+              <span>📄 วิธีเปิดใช้งาน</span>
+              <kbd className="hidden lg:inline-block ml-1 text-[9px] opacity-60 font-mono bg-black/30 px-1.5 py-0.5 rounded border border-white/5 text-slate-300">Alt+4</kbd>
+            </button>
+          </div>
         </div>
 
-        {/* Bottom Split Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Input GUI Configuration (7 cols) */}
-          <section className={`lg:col-span-7 h-full flex flex-col ${rightTab === 'parser' ? 'hidden' : (mobileTab === 'config' ? 'block' : 'hidden lg:block')}`}>
-            <div className="flex items-center justify-between mb-3.5">
-              <h2 className="text-sm font-bold text-slate-300 flex items-center gap-1.5">
-                ⚙️ จัดการการตั้งค่าผ่านเมนู GUI
-              </h2>
-              <span className="text-[11px] text-indigo-400 font-bold bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded-md">
-                บันทึกอัตโนมัติลงเครื่องจำลอง
-              </span>
+        {/* Workspace Display Area */}
+        <div className="w-full">
+          {activeTab === 'config' ? (
+            <div className="bg-[#111114] border border-white/5 rounded-2xl p-4 sm:p-6 shadow-xl shadow-black/30">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 border-b border-white/5 pb-4 gap-2">
+                <div className="space-y-0.5">
+                  <h2 className="text-sm sm:text-base font-extrabold text-slate-100 flex items-center gap-2">
+                    ⚙️ จัดการการตั้งค่าผ่านเมนู GUI
+                  </h2>
+                  <p className="text-[11px] text-gray-400">แก้ไขข้อมูลปุ่ม คีย์บอร์ด บุคลิกบอท และข้อมูลระบบกลุ่ม</p>
+                </div>
+                <span className="text-[11px] text-indigo-400 font-bold bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 rounded-md self-start sm:self-center">
+                  บันทึกอัตโนมัติลงเครื่องจำลอง
+                </span>
+              </div>
+              <ConfigForm config={activeBot} onChange={handleUpdateActiveBot} />
             </div>
-            <ConfigForm config={activeBot} onChange={handleUpdateActiveBot} />
-          </section>
-
-          {/* Right Column: Live Simulator & Exporter (5 cols or 12 cols depending on active tab) */}
-          <section className={`${rightTab === 'parser' ? 'lg:col-span-12' : 'lg:col-span-5'} flex flex-col ${mobileTab === 'preview' ? 'block' : 'hidden lg:flex'}`}>
-            {/* Tab Controller on Simulator */}
-            <div className="flex bg-[#111114] p-1.5 rounded-2xl gap-1 mb-4 border border-white/5">
-              <button
-                onClick={() => setRightTab('simulator')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'simulator' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
-              >
-                <Sparkles className="w-4 h-4" />
-                หน้าต่างบอทจำลองเสมือนจริง
-              </button>
-              <button
-                onClick={() => setRightTab('parser')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'parser' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
-              >
-                <Terminal className="w-4 h-4" />
-                ระบบวิเคราะห์คำสั่ง (Parser)
-              </button>
-              <button
-                onClick={() => setRightTab('deploy')}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'deploy' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10' : 'text-gray-400 hover:bg-white/5'}`}
-              >
-                <FileCode className="w-4 h-4" />
-                รับโค้ดและวิธีเปิดบอท
-              </button>
-            </div>
-
-            {/* Render Tab Content */}
-            {rightTab === 'simulator' ? (
+          ) : activeTab === 'simulator' ? (
+            <div className="w-full animate-fadeIn">
               <TelegramSimulator config={activeBot} />
-            ) : rightTab === 'parser' ? (
+            </div>
+          ) : activeTab === 'parser' ? (
+            <div className="w-full animate-fadeIn">
               <CommandParserPlayground />
-            ) : (
+            </div>
+          ) : activeTab === 'marketing' ? (
+            <div className="w-full animate-fadeIn">
+              <MarketingDashboard
+                theme={theme}
+                currentUser={currentUser}
+                users={users}
+                onUpdateUsers={handleUpdateUsers}
+                activeBot={activeBot}
+                onUpdateBotConfig={handleUpdateActiveBot}
+                onAddSystemNotification={(msg) => {
+                  setPresetMessage(msg);
+                  setTimeout(() => setPresetMessage(null), 6000);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="w-full animate-fadeIn">
               <DeployGuide config={activeBot} />
-            )}
-          </section>
+            </div>
+          )}
         </div>
       </main>
 
@@ -784,6 +903,20 @@ export default function App() {
           onClose={() => setShowUsersConsole(false)}
         />
       )}
+
+      {/* Template Detail Preview Modal */}
+      <TemplateDetailModal
+        isOpen={isPreviewOpen}
+        onClose={() => {
+          setIsPreviewOpen(false);
+          setSelectedTemplate(null);
+        }}
+        template={selectedTemplate}
+        onLoadTemplate={handleLoadTemplate}
+        onImportAsNew={handleImportTemplateAsNew}
+        canAddMoreBots={bots.length < (currentUser?.botLimit || 1)}
+        botCount={bots.length}
+      />
     </div>
   );
 

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { Send, Bot, Users, Megaphone, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Terminal, Globe, Lock, Shield, Menu, TrendingUp, Activity, Palette, History, Trash2, Check, Volume2, VolumeX, Download } from "lucide-react";
+import { Send, Bot, Users, Megaphone, ShieldAlert, Sparkles, AlertCircle, RefreshCw, Terminal, Globe, Lock, Shield, Menu, TrendingUp, Activity, Palette, History, Trash2, Check, Volume2, VolumeX, Download, HeartPulse } from "lucide-react";
 import { BotConfig, ChatMessage } from "../types";
 import D3ResponseDashboard from "./D3ResponseDashboard";
+import AnalyticsDashboard from "./AnalyticsDashboard";
 import { playSentSound, playReceivedSound, playWarningSound } from "../utils/sound";
 import {
   ResponsiveContainer,
@@ -38,6 +39,74 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
   });
   const [showThemePanel, setShowThemePanel] = useState(false);
   const [showHistoryPanel, setShowHistoryPanel] = useState(false);
+  const [showHealthCheckPanel, setShowHealthCheckPanel] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
+  const [healthResult, setHealthResult] = useState<{
+    tested: boolean;
+    ok: boolean;
+    status: number;
+    statusText: string;
+    latencyMs: number;
+    error: string | null;
+    suggestion: string;
+  } | null>(null);
+
+  const handleRunHealthCheck = async () => {
+    const webhookUrl = config.externalApis?.webhookUrl;
+    if (!webhookUrl) {
+      setHealthResult({
+        tested: true,
+        ok: false,
+        status: 0,
+        statusText: "No Webhook Configured",
+        latencyMs: 0,
+        error: "ยังไม่ได้ระบุ Webhook URL",
+        suggestion: "กรุณาระบุ URL ของเว็บฮุกในหมวดหมู่ 'ตั้งค่าขั้นสูง & API' (Config GUI) เสียก่อนครับ"
+      });
+      return;
+    }
+
+    setHealthChecking(true);
+    setHealthResult(null);
+
+    try {
+      const response = await fetch("/api/webhook-health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          webhookUrl,
+          apiAuthToken: config.externalApis?.apiAuthToken
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`เซิร์ฟเวอร์รายงานข้อผิดพลาด: HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      setHealthResult({
+        tested: true,
+        ok: data.ok,
+        status: data.status,
+        statusText: data.statusText,
+        latencyMs: data.latencyMs,
+        error: data.error,
+        suggestion: data.suggestion
+      });
+    } catch (err: any) {
+      setHealthResult({
+        tested: true,
+        ok: false,
+        status: 0,
+        statusText: "Check Failed",
+        latencyMs: 0,
+        error: err.message || "ล้มเหลวในการเชื่อมต่อระบบตรวจสอบภายใน",
+        suggestion: "ตรวจสอบการเชื่อมต่อเซิร์ฟเวอร์จำลอง หรือลองกดทดสอบใหม่อีกครั้ง"
+      });
+    } finally {
+      setHealthChecking(false);
+    }
+  };
 
   // Sound controls
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -52,11 +121,15 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
   const [totalUsers, setTotalUsers] = useState(245);
   const [totalReplies, setTotalReplies] = useState(182);
   const [totalBlocked, setTotalBlocked] = useState(14);
+  const [keywordHits, setKeywordHits] = useState<{ [keyword: string]: number }>({});
   
   // Custom states for 4 Core Features
   const [showCommandSuggestions, setShowCommandSuggestions] = useState(false);
   const [showInlineSuggestions, setShowInlineSuggestions] = useState(false);
   const [webAppUrl, setWebAppUrl] = useState<string | null>(null);
+  const [challengeVerified, setChallengeVerified] = useState<boolean>(() => {
+    return localStorage.getItem(`sandbox_challenge_verified_${config.token || config.name}`) === 'true';
+  });
   
   // Chats divided by tab
   const [botChat, setBotChat] = useState<ChatMessage[]>([]);
@@ -262,6 +335,125 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
   const getFormattedTime = () => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
+  const addPointsToLoggedInUser = (ptsToAdd: number) => {
+    try {
+      const savedUser = localStorage.getItem("jimmy_bot_logged_in_user");
+      if (savedUser) {
+        const parsed = JSON.parse(savedUser);
+        const savedUsersList = localStorage.getItem("jimmy_bot_users_list");
+        if (savedUsersList) {
+          const list = JSON.parse(savedUsersList);
+          const updatedList = list.map((u: any) => {
+            if (u.username === parsed.username) {
+              const nextPoints = (u.points || 0) + ptsToAdd;
+              
+              // Check milestones
+              const currentMilestones = config.marketingSettings?.milestones || [
+                { pointsThreshold: 10, message: "🎉 ยินดีด้วยครับ! คุณสะสมแต้มแชร์ครบ 10 คะแนนแล้ว รับสิทธิ์เปิดฟีเจอร์ AI พรีเมียมทดลองฟรี 3 วัน!" },
+                { pointsThreshold: 50, message: "🎁 เยี่ยมยอดมากครับ! คุณสะสมแต้มแชร์ครบ 50 คะแนนแล้ว รับคูปองส่วนลดซื้อเซ็ตบอทดูแลกลุ่ม 20% ทันที!" },
+                { pointsThreshold: 100, message: "👑 ระดับตำนานตัวจริง! คุณแชร์สะสมแต้มครบ 100 คะแนน รับสิทธิ์สร้างบอทเพิ่มฟรี +2 ตัวถาวรทันที!" }
+              ];
+              const milestonesEnabled = config.marketingSettings?.enableMilestoneNotifications !== false;
+              if (milestonesEnabled) {
+                currentMilestones.forEach(m => {
+                  if ((u.points || 0) < m.pointsThreshold && nextPoints >= m.pointsThreshold) {
+                    // Celebrate Milestone Met!
+                    const celebratoryMsg = `🏆 ขอแสดงความยินดีกับคุณ ${u.name}! คุณสะสมแต้มแชร์แคมเปญได้ครบ ${m.pointsThreshold} แต้มแล้ว! 🎉\n\n💬 ข้อความสิทธิประโยชน์:\n"${m.message}"\n\n🔑 รหัสรางวัลพิเศษของคุณ: JB-MIL-${m.pointsThreshold}PTS\n\n(ระบบส่งข้อความแสดงความยินดีอัตโนมัติ ⚡)`;
+                    
+                    setTimeout(() => {
+                      setBotChat(prev => [...prev, {
+                        id: `milestone-celebrate-${Date.now()}-${m.pointsThreshold}`,
+                        sender: "bot",
+                        senderName: config.name || "Bot Reward System",
+                        text: celebratoryMsg,
+                        timestamp: getFormattedTime()
+                      }]);
+                      
+                      // Also post in Group Chat to celebrate publically!
+                      setGroupChat(prev => [...prev, {
+                        id: `milestone-group-celebrate-${Date.now()}-${m.pointsThreshold}`,
+                        sender: "bot",
+                        senderName: config.name || "Bot Admin",
+                        text: `🏆 [ข่าวดีประชาสัมพันธ์กลุ่ม] ขอปรบมือให้สมาชิกคนเก่ง @${u.username} ทำแต้มแนะนำแคมเปญทะลุ ${m.pointsThreshold} แต้มสำเร็จแล้ว! 🎉 ได้รับสิทธิ์โค้ดรางวัลพิเศษเรียบร้อยแล้วครับ! เก่งมากๆ ครับ! 🥇`,
+                        timestamp: getFormattedTime()
+                      }]);
+                    }, 1200);
+                  }
+                });
+              }
+
+              return {
+                ...u,
+                points: nextPoints
+              };
+            }
+            return u;
+          });
+          localStorage.setItem("jimmy_bot_users_list", JSON.stringify(updatedList));
+          
+          const freshUser = updatedList.find((u: any) => u.username === parsed.username);
+          if (freshUser) {
+            localStorage.setItem("jimmy_bot_logged_in_user", JSON.stringify(freshUser));
+          }
+        }
+      }
+    } catch (e) {
+      console.error("Error updating user points", e);
+    }
+  };
+
+  const generateCheckpointsTable = (info: any) => {
+    const campaignName = config.marketingSettings?.campaignName || "สงกรานต์แชร์สนั่นรับโบนัส";
+    const rewardPointsPerInvite = config.marketingSettings?.rewardPointsPerInvite || 10;
+    const isVerified = challengeVerified ? "✅ ผ่านการตรวจสอบแล้ว" : "❌ ยังไม่ได้ตอบคำถาม";
+    
+    // Find unlocked reward codes from milestones based on current points!
+    const milestones = config.marketingSettings?.milestones || [
+      { pointsThreshold: 10, message: "🎉 ยินดีด้วยครับ! คุณสะสมแต้มแชร์ครบ 10 คะแนนแล้ว รับสิทธิ์เปิดฟีเจอร์ AI พรีเมียมทดลองฟรี 3 วัน!" },
+      { pointsThreshold: 50, message: "🎁 เยี่ยมยอดมากครับ! คุณสะสมแต้มแชร์ครบ 50 คะแนนแล้ว รับคูปองส่วนลดซื้อเซ็ตบอทดูแลกลุ่ม 20% ทันที!" },
+      { pointsThreshold: 100, message: "👑 ระดับตำนานตัวจริง! คุณแชร์สะสมแต้มครบ 100 คะแนน รับสิทธิ์สร้างบอทเพิ่มฟรี +2 ตัวถาวรทันที!" }
+    ];
+    
+    let unlockedReward = "❌ ไม่มี (สะสมแต้มเพิ่มเพื่อรับของรางวัล)";
+    milestones.forEach((m, idx) => {
+      if (info.points >= m.pointsThreshold) {
+        unlockedReward = `🎁 ปลดล็อกเป้าหมายที่ ${idx + 1} แล้ว! Code: JB-MIL-${m.pointsThreshold}PTS`;
+      }
+    });
+
+    const tableStr = `📊 ตารางสรุปแคมเปญไวรัล & คะแนนสะสม\n┌──────────────────────────────────────────────┐\n  👤 สมาชิก: ${info.name} (@${info.code})\n  📢 แคมเปญ: ${campaignName}\n  🎁 อัตราโบนัส: +${rewardPointsPerInvite} PTS ต่อคน\n├──────────────────────────────────────────────┤\n  👥 แนะนำเพื่อนสำเร็จ:  ${info.referrals} คน\n  🏆 แต้มแชร์สะสม:       ${info.points} PTS\n  🎯 ตรวจสอบการแชร์:    ${isVerified}\n  🔑 รางวัลปลดล็อก:     ${unlockedReward}\n└──────────────────────────────────────────────┘\n💡 พิมพ์คำเฉลยของแคมเปญกลุ่มนี้ในแชตเพื่อตรวจสอบและรับแต้มโบนัสพิเศษ +15 แต้ม!`;
+    return tableStr;
+  };
+
+  const getLoggedInUserPoints = () => {
+    try {
+      const savedUser = localStorage.getItem("jimmy_bot_logged_in_user");
+      if (savedUser) {
+        const parsed = JSON.parse(savedUser);
+        const savedUsersList = localStorage.getItem("jimmy_bot_users_list");
+        if (savedUsersList) {
+          const list = JSON.parse(savedUsersList);
+          const fresh = list.find((u: any) => u.username === parsed.username);
+          if (fresh) {
+            return {
+              name: fresh.name,
+              points: fresh.points || 0,
+              referrals: fresh.referralsCount || 0,
+              code: fresh.referralCode || fresh.username
+            };
+          }
+        }
+        return {
+          name: parsed.name,
+          points: parsed.points || 0,
+          referrals: parsed.referralsCount || 0,
+          code: parsed.referralCode || parsed.username
+        };
+      }
+    } catch (e) {}
+    return { name: "คุณ (You)", points: 0, referrals: 0, code: "user" };
   };
 
   const handleExportConfig = () => {
@@ -470,11 +662,32 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         r => textToSend.toLowerCase().includes(r.keyword.toLowerCase())
       );
 
+      const cleanCmd = textToSend.trim().toLowerCase();
+      const isPointsCheck = cleanCmd === "/checkpoints" || cleanCmd === "/เช็คแต้ม" || cleanCmd === "/เช็กแต้ม" || cleanCmd === "/checkpoints";
+
       setTyping(true);
 
       setTimeout(async () => {
         setTyping(false);
-        if (matchedBtn) {
+        if (isPointsCheck) {
+          const info = getLoggedInUserPoints();
+          const pointsText = generateCheckpointsTable(info);
+          
+          setBotChat(prev => [...prev, {
+            id: `bot-reply-points-${Date.now()}`,
+            sender: "bot",
+            senderName: config.name || "Bot",
+            text: pointsText,
+            timestamp: getFormattedTime()
+          }]);
+          setTotalReplies(prev => prev + 1);
+          addApiLog("📤 Outbound Bot Reply (Referrals Points Check)", {
+            event_type: "command_response",
+            chat_type: "private",
+            command: cleanCmd,
+            text_sent: pointsText
+          });
+        } else if (matchedBtn) {
           const responseText = matchedBtn.reply;
           setBotChat(prev => [...prev, {
             id: `bot-reply-${Date.now()}`,
@@ -588,6 +801,55 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         user: { id: 123456, name: "คุณ (You)" },
         text: textToSend
       });
+
+      // 3. Keyword Monitoring Check
+      const monitoring = config.groupSettings.keywordMonitoring;
+      if (monitoring && monitoring.enable && monitoring.keywords && monitoring.keywords.length > 0) {
+        const matchedKeywords = monitoring.keywords.filter(keyword => 
+          textToSend.toLowerCase().includes(keyword.toLowerCase())
+        );
+
+        if (matchedKeywords.length > 0) {
+          matchedKeywords.forEach(keyword => {
+            setKeywordHits(prev => {
+              const currentCount = (prev[keyword] || 0) + 1;
+              const threshold = monitoring.alertThreshold || 2;
+              
+              if (currentCount === threshold) {
+                const alertText = `🚨 [ระบบตรวจจับคำสำคัญ - Keyword Monitoring Alert]\n\nพบสมาชิกร่วมคุยในกลุ่มพูดถึงคำเฝ้าระวัง: "${keyword}" ครบจำนวนเกณฑ์เฝ้าระวัง (${threshold} ครั้ง)!\n\n💬 ข้อความล่าสุด: "${textToSend}"\n👤 ผู้ส่ง: คุณ (You)\n\n📌 ระบบส่งข้อความแจ้งเตือนแอดมินอัตโนมัติเรียบร้อยแล้ว!`;
+                
+                if (monitoring.notificationType === 'bot_message' || monitoring.notificationType === 'both') {
+                  setTimeout(() => {
+                    setGroupChat(g => [...g, {
+                      id: `group-keyword-alert-${Date.now()}-${Math.random()}`,
+                      sender: "bot",
+                      senderName: config.name || "System Monitor",
+                      text: alertText,
+                      timestamp: getFormattedTime()
+                    }]);
+                    setTotalReplies(r => r + 1);
+                    playWarningSound();
+                  }, 1200);
+                }
+
+                if (monitoring.notificationType === 'email' || monitoring.notificationType === 'both') {
+                  addApiLog("📧 Keyword Monitoring Email Dispatched", {
+                    event_type: "email_sent",
+                    to_email: monitoring.adminEmail || "admin@example.com",
+                    subject: `🚨 [ALERT] Keyword "${keyword}" reached threshold in group`,
+                    body: alertText
+                  });
+                }
+              }
+              
+              return {
+                ...prev,
+                [keyword]: currentCount
+              };
+            });
+          });
+        }
+      }
 
       let hasViolation = false;
       let reason = "";
@@ -706,11 +968,74 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
       } else {
         // Handle Group Command checks
         const cleanCmd = textToSend.trim().toLowerCase();
+        const isPointsCheck = cleanCmd === "/checkpoints" || cleanCmd === "/เช็คแต้ม" || cleanCmd === "/เช็กแต้ม";
         const matchedCmd = config.groupSettings.customCommands.find(
           c => c.command.toLowerCase() === cleanCmd || ("/" + c.command.toLowerCase()) === cleanCmd
         );
 
-        if (matchedCmd) {
+        // Q&A Challenge check
+        const challengeQ = config.marketingSettings?.challengeQuestion || "JIMMY BOT เปิดให้บริการครั้งแรกในปี ค.ศ. ใด?";
+        const challengeA = (config.marketingSettings?.challengeAnswer || "2024").trim().toLowerCase();
+        const isChallengeActive = config.marketingSettings?.challengeActive ?? true;
+        const isCorrectAnswer = isChallengeActive && textToSend.trim().toLowerCase() === challengeA;
+
+        if (isCorrectAnswer && !challengeVerified) {
+          setChallengeVerified(true);
+          localStorage.setItem(`sandbox_challenge_verified_${config.token || config.name}`, 'true');
+          setTyping(true);
+          setTimeout(() => {
+            setTyping(false);
+            addPointsToLoggedInUser(15);
+            
+            const verifySuccessText = `🎉 ถูกต้องครับ! คุณ @user ตอบคำถามภารกิจกลุ่มได้ถูกต้อง!\n\n📋 คำถามกลุ่ม: "${challengeQ}"\n🔑 คำตอบที่คุณส่ง: "${textToSend}"\n\n🛡️ ตรวจสอบการแชร์: ✅ ผ่านการตรวจสอบแล้ว\n🎁 ได้รับโบนัสแชร์พิเศษ: +15 คะแนนสะสม ในบัญชีของคุณเรียบร้อย!\n\n(พิมพ์ /checkPoints เพื่อเช็คสรุปคะแนนอัปเดตใหม่ได้เลย!)`;
+            setGroupChat(prev => [...prev, {
+              id: `group-bot-challenge-ok-${Date.now()}`,
+              sender: "bot",
+              senderName: config.name || "Bot Admin",
+              text: verifySuccessText,
+              timestamp: getFormattedTime()
+            }]);
+            setTotalReplies(prev => prev + 1);
+          }, 600);
+          return;
+        } else if (isCorrectAnswer && challengeVerified) {
+          setTyping(true);
+          setTimeout(() => {
+            setTyping(false);
+            setGroupChat(prev => [...prev, {
+              id: `group-bot-challenge-dup-${Date.now()}`,
+              sender: "bot",
+              senderName: config.name || "Bot Admin",
+              text: `ℹ️ คุณตอบเฉลยแคมเปญกลุ่มนี้และผ่านการตรวจสอบ ✅ เรียบร้อยแล้วครับ! คะแนนโบนัสของคุณถูกสะสมอยู่ครบถ้วนในตารางสรุป`,
+              timestamp: getFormattedTime()
+            }]);
+          }, 500);
+          return;
+        }
+
+        if (isPointsCheck) {
+          setTyping(true);
+          setTimeout(() => {
+            setTyping(false);
+            const info = getLoggedInUserPoints();
+            const pointsText = generateCheckpointsTable(info);
+
+            setGroupChat(prev => [...prev, {
+              id: `group-bot-points-${Date.now()}`,
+              sender: "bot",
+              senderName: config.name || "Bot Admin",
+              text: pointsText,
+              timestamp: getFormattedTime()
+            }]);
+            setTotalReplies(prev => prev + 1);
+            addApiLog("📤 Outbound Bot Reply (Group Points Check)", {
+              event_type: "command_response",
+              chat_type: "group",
+              command: cleanCmd,
+              text_sent: pointsText
+            });
+          }, 500);
+        } else if (matchedCmd) {
           setTyping(true);
           setTimeout(() => {
             setTyping(false);
@@ -971,6 +1296,8 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
             onClick={() => {
               setShowThemePanel(!showThemePanel);
               setShowHistoryPanel(false);
+              setShowLogsPanel(false);
+              setShowHealthCheckPanel(false);
             }}
             className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${showThemePanel ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'}`}
             title="ปรับแต่งธีม Wallpaper และสไตล์ข้อความ"
@@ -984,6 +1311,8 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
             onClick={() => {
               setShowHistoryPanel(!showHistoryPanel);
               setShowThemePanel(false);
+              setShowLogsPanel(false);
+              setShowHealthCheckPanel(false);
             }}
             className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${showHistoryPanel ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'}`}
             title="ดูประวัติแชต Sandbox ย้อนหลัง"
@@ -992,9 +1321,29 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
             <span className="hidden sm:inline">ประวัติแชต</span>
           </button>
 
+          {/* Webhook Health Check button */}
+          <button
+            onClick={() => {
+              setShowHealthCheckPanel(!showHealthCheckPanel);
+              setShowThemePanel(false);
+              setShowHistoryPanel(false);
+              setShowLogsPanel(false);
+            }}
+            className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${showHealthCheckPanel ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'}`}
+            title="ตรวจสอบความพร้อมเชื่อมต่อของ Webhook"
+          >
+            <HeartPulse className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">เช็คเว็บฮุก</span>
+          </button>
+
           {config.externalApis?.sendLeadsToApi && (
             <button
-              onClick={() => setShowLogsPanel(!showLogsPanel)}
+              onClick={() => {
+                setShowLogsPanel(!showLogsPanel);
+                setShowThemePanel(false);
+                setShowHistoryPanel(false);
+                setShowHealthCheckPanel(false);
+              }}
               className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer border transition-all ${showLogsPanel ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'text-gray-400 border-white/5 hover:text-white hover:bg-white/5'}`}
               title="ดูข้อมูลส่งออก API / Webhooks"
             >
@@ -1118,6 +1467,86 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         </div>
       )}
 
+      {/* Webhook Health Check Panel Overlay */}
+      {showHealthCheckPanel && (
+        <div className="absolute top-[62px] left-3 right-3 bg-[#16161A]/95 backdrop-blur-md border border-white/10 rounded-2xl p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-top-4 duration-200 text-left">
+          <div className="flex items-center justify-between border-b border-white/5 pb-2 mb-3">
+            <span className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+              <HeartPulse className="w-4 h-4 animate-pulse" /> ตรวจสอบสัญญานเชื่อมต่อเว็บฮุก (Webhook Connectivity Check)
+            </span>
+            <button onClick={() => setShowHealthCheckPanel(false)} className="text-gray-500 hover:text-white text-xs cursor-pointer">✕ ปิด</button>
+          </div>
+
+          <p className="text-[11px] text-gray-400 leading-relaxed mb-3">
+            ทดสอบส่งสัญญาณอัปเดต (Webhook Payload) ของ Telegram จำลองจากเซิร์ฟเวอร์ Jimmy_bot ไปยังเซิร์ฟเวอร์ปลายทางของคุณ เพื่อทดสอบความเสถียรและความพร้อมในการดีพลอย
+          </p>
+
+          <div className="bg-[#111114] rounded-xl p-3 border border-white/5 space-y-2 mb-3 font-sans">
+            <div className="flex flex-col gap-1 text-[11px]">
+              <span className="text-gray-400 font-bold">Webhook URL ปลายทาง:</span>
+              <span className="font-mono bg-black/40 px-2 py-1.5 rounded-lg text-indigo-300 border border-white/5 break-all">
+                {config.externalApis?.webhookUrl || "🔴 ยังไม่ได้กำหนด (กรุณากรอกในเมนูด้านซ้าย)"}
+              </span>
+            </div>
+            
+            {config.externalApis?.apiAuthToken && (
+              <div className="flex justify-between items-center text-[10px] text-gray-500">
+                <span>คีย์ตรวจสอบความปลอดภัย (Auth Token):</span>
+                <span className="font-mono text-emerald-400">เปิดใช้และส่งพร้อมเฮดเดอร์ Authorization 🔒</span>
+              </div>
+            )}
+          </div>
+
+          {healthResult && (
+            <div className={`rounded-xl p-3 border mb-3 text-[11px] animate-fadeIn ${
+              healthResult.ok 
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' 
+                : 'bg-rose-500/10 border-rose-500/20 text-rose-300'
+            }`}>
+              <div className="flex items-center justify-between font-bold mb-1.5">
+                <span className="flex items-center gap-1.5">
+                  {healthResult.ok ? "🟢 เชื่อมต่อสำเร็จ (CORS / HTTP OK)" : "🔴 เชื่อมต่อล้มเหลว"}
+                </span>
+                <span className="font-mono bg-black/30 px-1.5 py-0.5 rounded">
+                  Status: {healthResult.status || "Error"} ({healthResult.statusText})
+                </span>
+              </div>
+              
+              {healthResult.error && (
+                <p className="font-mono font-bold text-[10.5px] bg-black/20 p-1.5 rounded border border-white/5 mb-1.5">
+                  {healthResult.error}
+                </p>
+              )}
+
+              <p className="leading-relaxed text-slate-300 font-sans">
+                💡 <span className="font-bold text-white">คำแนะนำ:</span> {healthResult.suggestion}
+              </p>
+
+              {healthResult.latencyMs > 0 && (
+                <div className="mt-2 text-[10px] text-gray-400 flex justify-between items-center font-mono border-t border-white/5 pt-1.5">
+                  <span>ความเร็วในการตอบสนอง (Latency):</span>
+                  <span className={healthResult.latencyMs > 1500 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>
+                    {healthResult.latencyMs} ms
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={healthChecking}
+              onClick={handleRunHealthCheck}
+              className="flex-1 bg-rose-600 hover:bg-rose-500 disabled:bg-rose-800 text-white text-[11px] font-bold py-2.5 rounded-xl transition-all border border-rose-500/20 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${healthChecking ? 'animate-spin' : ''}`} />
+              <span>{healthChecking ? "กำลังตรวจสอบการเชื่อมต่อ..." : "กดเพื่อตรวจสอบ (Run Health Check)"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* History Menu Panel Overlay */}
       {showHistoryPanel && (
         <div className="absolute top-[62px] left-3 right-3 bg-[#16161A]/95 backdrop-blur-md border border-white/10 rounded-2xl p-4 shadow-2xl z-50 animate-in fade-in slide-in-from-top-4 duration-200 text-left">
@@ -1224,6 +1653,26 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
         </div>
       )}
 
+      {activeTab === 'group' && config.marketingSettings?.challengeActive !== false && (
+        <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2 text-[11px] text-emerald-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-emerald-400 flex-shrink-0 animate-pulse" />
+            <div>
+              <span className="font-bold text-white">🏆 ภารกิจตรวจสอบผู้แชร์กลุ่ม:</span>{" "}
+              <span className="italic">{config.marketingSettings?.challengeQuestion || "JIMMY BOT เปิดให้บริการครั้งแรกในปี ค.ศ. ใด?"}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-bold uppercase ${challengeVerified ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse'}`}>
+              {challengeVerified ? "✅ VERIFIED" : "❌ UNVERIFIED"}
+            </span>
+            <span className="text-[10px] text-emerald-300 font-medium">
+              (เฉลย: <span className="font-mono bg-black/40 px-1 rounded">{config.marketingSettings?.challengeAnswer || "2024"}</span>)
+            </span>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'bot' && config.botSettings.enableAiAssistant && (
         <div className="bg-indigo-500/10 border-b border-indigo-500/20 px-4 py-2 text-[11px] text-indigo-300 flex items-center gap-1.5 shadow-xs">
           <Sparkles className="w-4 h-4 text-indigo-400 flex-shrink-0 animate-pulse" />
@@ -1234,141 +1683,7 @@ export default function TelegramSimulator({ config }: TelegramSimulatorProps) {
       {/* Main Chat Area */}
       <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar transition-all duration-300 ${getWallpaperClass()}`}>
         {activeTab === 'analytics' ? (
-          <div className="space-y-4 text-left">
-            {/* 3 Metric cards in a grid */}
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="bg-[#16161A] border border-white/5 p-3 rounded-2xl flex flex-col justify-between shadow-xs">
-                <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">ผู้ใช้บอททั้งหมด</span>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="text-lg font-black text-slate-100 font-mono">{totalUsers}</span>
-                  <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 px-1 py-0.2 rounded">+12%</span>
-                </div>
-                <span className="text-[9px] text-gray-500 mt-1">สะสม 7 วันล่าสุด</span>
-              </div>
-
-              <div className="bg-[#16161A] border border-white/5 p-3 rounded-2xl flex flex-col justify-between shadow-xs">
-                <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">ตอบกลับสำเร็จ</span>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="text-lg font-black text-indigo-400 font-mono">{totalReplies}</span>
-                  <span className="text-[9px] font-bold text-indigo-400 bg-indigo-500/10 px-1 py-0.2 rounded">100%</span>
-                </div>
-                <span className="text-[9px] text-gray-500 mt-1">ข้อความจากบอท</span>
-              </div>
-
-              <div className="bg-[#16161A] border border-white/5 p-3 rounded-2xl flex flex-col justify-between shadow-xs">
-                <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">ข้อความถูกลบ</span>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="text-lg font-black text-rose-500 font-mono">{totalBlocked}</span>
-                  <span className="text-[9px] font-bold text-rose-400 bg-rose-500/10 px-1 py-0.2 rounded">สแปม</span>
-                </div>
-                <span className="text-[9px] text-gray-500 mt-1">สแปมและคำหยาบคาย</span>
-              </div>
-            </div>
-
-            {/* Chart 1: AreaChart for user growth */}
-            <div className="bg-[#16161A] border border-white/5 p-3.5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-1.5 h-3 bg-indigo-500 rounded-full" />
-                  <span className="text-xs font-bold text-slate-200">สถิติจำนวนผู้ใช้งานบอทสะสม (7 วันล่าสุด)</span>
-                </div>
-                <span className="text-[9px] text-gray-500 font-mono">หน่วย: คน (Users)</span>
-              </div>
-              <div className="h-[140px] w-full font-sans text-[10px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart 
-                    data={[
-                      { day: "Mon", users: totalUsers - 25 },
-                      { day: "Tue", users: totalUsers - 20 },
-                      { day: "Wed", users: totalUsers - 16 },
-                      { day: "Thu", users: totalUsers - 12 },
-                      { day: "Fri", users: totalUsers - 8 },
-                      { day: "Sat", users: totalUsers - 3 },
-                      { day: "Sun (Today)", users: totalUsers },
-                    ]} 
-                    margin={{ top: 5, right: 5, left: -25, bottom: 0 }}
-                  >
-                    <defs>
-                      <linearGradient id="colorUsers" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3}/>
-                        <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                    <XAxis dataKey="day" stroke="#71717a" tickLine={false} axisLine={false} />
-                    <YAxis stroke="#71717a" tickLine={false} axisLine={false} />
-                    <Tooltip 
-                      contentStyle={{ backgroundColor: '#111114', borderColor: '#27272a', borderRadius: '12px', fontSize: '10px' }} 
-                      labelStyle={{ fontWeight: 'bold', color: '#a1a1aa' }}
-                    />
-                    <Area type="monotone" dataKey="users" name="จำนวนผู้ใช้สะสม" stroke="#6366f1" strokeWidth={2} fillOpacity={1} fill="url(#colorUsers)" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Chart 2: Custom D3 Interactive area/line graph for bot responses */}
-            <D3ResponseDashboard totalReplies={totalReplies} />
-
-            {/* Chart 3: PieChart for filtered messages */}
-            <div className="bg-[#16161A] border border-white/5 p-3.5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-1.5 h-3 bg-rose-500 rounded-full" />
-                  <span className="text-xs font-bold text-slate-200">สัดส่วนประเภทข้อความที่ถูกกรองและกำจัดออกจากกลุ่ม</span>
-                </div>
-                <span className="text-[9px] text-gray-500 font-mono">จำแนกตามประเภท</span>
-              </div>
-              
-              <div className="flex items-center gap-2 h-[120px]">
-                <div className="w-1/2 h-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={[
-                          { name: "ลิงก์สแปม (Link Spam)", value: Math.max(4, Math.floor(totalBlocked * 0.4)) },
-                          { name: "คำหยาบคาย (Swear Words)", value: Math.max(6, Math.floor(totalBlocked * 0.5)) },
-                          { name: "สแปมข้อความซ้ำ (Flood/Spam)", value: Math.max(2, totalBlocked - Math.max(4, Math.floor(totalBlocked * 0.4)) - Math.max(6, Math.floor(totalBlocked * 0.5))) },
-                        ]}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={28}
-                        outerRadius={45}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {[
-                          { name: "ลิงก์สแปม (Link Spam)", value: Math.max(4, Math.floor(totalBlocked * 0.4)) },
-                          { name: "คำหยาบคาย (Swear Words)", value: Math.max(6, Math.floor(totalBlocked * 0.5)) },
-                          { name: "สแปมข้อความซ้ำ (Flood/Spam)", value: Math.max(2, totalBlocked - Math.max(4, Math.floor(totalBlocked * 0.4)) - Math.max(6, Math.floor(totalBlocked * 0.5))) },
-                        ].map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={["#f59e0b", "#ef4444", "#3b82f6"][index % 3]} />
-                        ))}
-                      </Pie>
-                      <Tooltip 
-                        contentStyle={{ backgroundColor: '#111114', borderColor: '#27272a', borderRadius: '12px', fontSize: '10px' }} 
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="w-1/2 space-y-1.5">
-                  {[
-                    { name: "ลิงก์โฆษณาแฝง (Link Spam)", value: Math.max(4, Math.floor(totalBlocked * 0.4)) },
-                    { name: "คำไม่เหมาะสม (Swear Words)", value: Math.max(6, Math.floor(totalBlocked * 0.5)) },
-                    { name: "ข้อความซ้ำซาก (Flood/Spam)", value: Math.max(2, totalBlocked - Math.max(4, Math.floor(totalBlocked * 0.4)) - Math.max(6, Math.floor(totalBlocked * 0.5))) },
-                  ].map((item, index) => (
-                    <div key={index} className="flex flex-col text-left">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ["#f59e0b", "#ef4444", "#3b82f6"][index] }} />
-                        <span className="text-[10px] text-gray-300 font-medium truncate max-w-[110px]">{item.name.split(" ")[0]}</span>
-                        <span className="text-[10px] font-bold text-slate-100 ml-auto font-mono">{item.value} ครั้ง</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          <AnalyticsDashboard config={config} />
         ) : (
           <>
             {currentChatList.map((msg) => {

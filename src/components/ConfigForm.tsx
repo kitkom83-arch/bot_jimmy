@@ -1372,6 +1372,150 @@ export default function ConfigForm({ config, onChange }: ConfigFormProps) {
                 )}
               </div>
 
+              {/* Keyword Monitoring Config */}
+              <div className="bg-[#111114] p-4 rounded-2xl border border-white/5 space-y-4">
+                <div className="flex items-center justify-between border-b border-white/5 pb-2">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5 uppercase tracking-wide">
+                      <Sparkles className="w-4 h-4 text-amber-400" /> ระบบดักจับคำสำคัญในกลุ่ม (Keyword Monitoring)
+                    </span>
+                    <p className="text-[10px] text-gray-400">แจ้งเตือนแอดมินทันทีเมื่อมีสมาชิกพิมพ์คำระบุไว้บ่อยครั้งในกลุ่ม</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={config.groupSettings.keywordMonitoring?.enable || false}
+                      onChange={(e) => updateGroupSettings({
+                        keywordMonitoring: {
+                          ...(config.groupSettings.keywordMonitoring || {
+                            enable: false,
+                            keywords: ["help", "bad service", "error", "scammed"],
+                            notificationType: "both",
+                            adminEmail: "admin@example.com",
+                            alertThreshold: 2
+                          }),
+                          enable: e.target.checked
+                        }
+                      })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-gray-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
+                </div>
+
+                {config.groupSettings.keywordMonitoring?.enable && (
+                  <div className="space-y-4 pt-1 animate-none">
+                    <div className="space-y-1">
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        คำสำคัญที่ต้องการเฝ้าระวัง (คั่นด้วยเครื่องหมายจุลภาค ,):
+                      </label>
+                      <input
+                        type="text"
+                        className="w-full bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+                        placeholder="เช่น help, bad service, error, scammed"
+                        value={config.groupSettings.keywordMonitoring?.keywords?.join(", ") || ""}
+                        onChange={(e) => {
+                          const list = e.target.value.split(",").map(k => k.trim()).filter(k => k.length > 0);
+                          updateGroupSettings({
+                            keywordMonitoring: {
+                              ...(config.groupSettings.keywordMonitoring || {
+                                enable: true,
+                                keywords: [],
+                                notificationType: "both",
+                                adminEmail: "admin@example.com",
+                                alertThreshold: 2
+                              }),
+                              keywords: list
+                            }
+                          });
+                        }}
+                      />
+                      <span className="text-[9px] text-gray-500 block">
+                        พิมพ์คำ เช่น "help, โกง, บริการแย่" เพื่อให้ระบบส่งสัญญาณแจ้งเตือนแอดมิน
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">ช่องทางการส่งแจ้งเตือน:</label>
+                        <select
+                          className="w-full bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none"
+                          value={config.groupSettings.keywordMonitoring?.notificationType || "both"}
+                          onChange={(e) => updateGroupSettings({
+                            keywordMonitoring: {
+                              ...(config.groupSettings.keywordMonitoring || {
+                                enable: true,
+                                keywords: [],
+                                notificationType: "both",
+                                adminEmail: "admin@example.com",
+                                alertThreshold: 2
+                              }),
+                              notificationType: e.target.value as 'email' | 'bot_message' | 'both'
+                            }
+                          })}
+                        >
+                          <option value="bot_message" className="bg-[#16161A] text-slate-200">ส่งข้อความพิเศษในกลุ่ม (Bot Chat Alert)</option>
+                          <option value="email" className="bg-[#16161A] text-slate-200">ส่งอีเมลแจ้งเตือนแอดมิน (Email Notification)</option>
+                          <option value="both" className="bg-[#16161A] text-slate-200">ส่งทั้งคู่ (Both Channels)</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">ความถี่/เกณฑ์แจ้งเตือน (ครั้ง):</label>
+                        <div className="flex gap-2 items-center">
+                          <input
+                            type="range"
+                            min="1"
+                            max="10"
+                            className="flex-1 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                            value={config.groupSettings.keywordMonitoring?.alertThreshold || 2}
+                            onChange={(e) => updateGroupSettings({
+                              keywordMonitoring: {
+                                ...(config.groupSettings.keywordMonitoring || {
+                                  enable: true,
+                                  keywords: [],
+                                  notificationType: "both",
+                                  adminEmail: "admin@example.com",
+                                  alertThreshold: 2
+                                }),
+                                alertThreshold: parseInt(e.target.value) || 2
+                              }
+                            })}
+                          />
+                          <span className="text-xs font-black text-indigo-400 font-mono w-8 text-center">
+                            {config.groupSettings.keywordMonitoring?.alertThreshold || 2} ครั้ง
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {((config.groupSettings.keywordMonitoring?.notificationType === "email" || config.groupSettings.keywordMonitoring?.notificationType === "both")) && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">อีเมลแอดมินสำหรับส่งแจ้งเตือน:</label>
+                        <input
+                          type="email"
+                          className="w-full bg-black/40 border border-white/5 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+                          placeholder="เช่น admin@example.com"
+                          value={config.groupSettings.keywordMonitoring?.adminEmail || ""}
+                          onChange={(e) => updateGroupSettings({
+                            keywordMonitoring: {
+                              ...(config.groupSettings.keywordMonitoring || {
+                                enable: true,
+                                keywords: [],
+                                notificationType: "both",
+                                adminEmail: "admin@example.com",
+                                alertThreshold: 2
+                              }),
+                              adminEmail: e.target.value
+                            }
+                          })}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Rules Announcement Interval */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-200">ประกาศกฎระเบียบกลุ่มสม่ำเสมออัตโนมัติ (ชั่วโมง)</label>

@@ -344,20 +344,39 @@ app.post("/api/ai/suggest", async (req, res) => {
     };
 
     if (geminiKey) {
-      const aiClient = getGeminiClient(geminiKey);
-      const response = await aiClient.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: `กรุณาออกแบบการตั้งค่าบอทในสไตล์: "${prompt}"`,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: responseSchema,
-        },
-      });
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: `กรุณาออกแบบการตั้งค่าบอทในสไตล์: "${prompt}"`,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: responseSchema,
+          },
+        });
 
-      const configText = response.text;
-      if (!configText) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
-      return res.json(JSON.parse(configText.trim()));
+        const configText = response.text;
+        if (!configText) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+        return res.json(JSON.parse(configText.trim()));
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API suggest failed, checking fallback:", geminiErr);
+        const errMsg = geminiErr.message || "";
+        const isQuota = errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("429") || errMsg.includes("credits are depleted") || errMsg.includes("billing");
+        
+        // If quota is exhausted or prepayment credits are depleted, degrade gracefully to Offline Mock
+        const mockConfig = generateMockSuggest(prompt);
+        if (isQuota) {
+          mockConfig.name = `⚠️ ${mockConfig.name} (โหมดออฟไลน์)`;
+          mockConfig.botSettings.welcomeMessage = `⚠️ [โหมดออฟไลน์: เครดิตโครงการหมด] ${mockConfig.botSettings.welcomeMessage}`;
+          return res.json(mockConfig);
+        } else {
+          // If it's another error but we still want the app to be resilient, we can also fall back
+          mockConfig.name = `⚠️ ${mockConfig.name} (จำลองขัดข้อง)`;
+          mockConfig.botSettings.welcomeMessage = `⚠️ [ระบบประมวลผลขัดข้อง: ${errMsg.slice(0, 100)}] ${mockConfig.botSettings.welcomeMessage}`;
+          return res.json(mockConfig);
+        }
+      }
     } else if (openaiKey) {
       const openaiPrompt = `กรุณาตอบกลับในรูปแบบ JSON ตาม Schema นี้เท่านั้น:\n${JSON.stringify(responseSchema, null, 2)}\n\nคำขอออกแบบบอทคือ: "${prompt}"`;
       const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
@@ -371,6 +390,329 @@ app.post("/api/ai/suggest", async (req, res) => {
   } catch (error: any) {
     console.error("AI suggest error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการประมวลผลด้วย AI" });
+  }
+});
+
+// Helper for generating custom mock social captions
+function generateMockCaption(platform: string, campaignName: string, rewardPoints: number, inviteLink: string, tone: string) {
+  const points = rewardPoints || 10;
+  const link = inviteLink || "https://t.me/jimmy_bot?start=123";
+  const name = campaignName || "แคมเปญแจกโบนัส";
+  const plat = (platform || "Facebook").toLowerCase();
+  
+  if (plat.includes("twitter") || plat.includes("x")) {
+    if (tone === "exciting") {
+      return `🔥 ห้ามพลาดเด็ดขาด! มาร่วมแคมเปญ "${name}" ชวนเพื่อนมาใช้บอทอัจฉริยะ รับไปเลยทันที +${points} คะแนนสะสมฟรีๆ แลกรับรางวัลใหญ่เพียบ! 🎁✨\n\n👉 สมัครด่วนเลยที่นี่: ${link}\n\n#JimmyBot #บอทTelegram #หาเงินออนไลน์ #ชวนเพื่อนได้แต้ม`;
+    }
+    if (tone === "professional") {
+      return `📢 แนะนำแคมเปญพิเศษ "${name}" มอบสิทธิประโยชน์สำหรับผู้สมัครใช้งานระบบบอทอัตโนมัติ รับเพิ่ม +${points} แต้มทันทีเมื่อลงทะเบียนผ่านลิงก์แนะนำ\n\n📌 สนใจเข้าร่วมและอ่านเงื่อนไขได้ที่: ${link}\n\n#JimmyBot #ระบบอัตโนมัติ #TelegramBot`;
+    }
+    if (tone === "trendy") {
+      return `💫 แคมเปญสุดจึ้ง "${name}" ตัวมัมตัวปังแชร์ต่อรับแต้มแบบฉ่ำๆ! 💅 ชวนเพื่อนสมัครรับโบนัสไปเลยจ้า +${points} PTS สิทธิ์มีจำนวนจำกัด รีบกดด่วน!\n\n🚀 ลิงก์ตรง: ${link}\n\n#JimmyBot #บอทโทรเลข #แชร์ต่อไม่รอแล้วนะ #สุ่มแจก`;
+    }
+    return `✨ ร่วมสนุกกับแคมเปญ "${name}" รับโบนัสคะแนนง่ายๆ เพียงสมัครใช้งานบอทอัจฉริยะผ่านลิงก์นี้ รับทันที +${points} คะแนนสะสมเพื่อเปิดสิทธิ์ฟีเจอร์พรีเมียมนะค้าบ! 💻🛡️\n\n👉 คลิกสมัครฟรี: ${link}\n\n#JimmyBot #บอทโทรเลข #แชร์เลย`;
+  }
+  
+  if (plat.includes("instagram") || plat.includes("ig")) {
+    if (tone === "exciting") {
+      return `✨ 𝘾𝙖𝙢𝙥𝙖𝙞𝙜𝙣: ${name} 🔥\n\nบอกต่อความปังแล้วมารับคะแนนสะสมแบบทวีคูณกันเถอะ! ชวนเพื่อนสมัครใช้งานบอทรับโบนัสทันที +${points} PTS ต่อคน ยิ่งแชร์เยอะ ยิ่งปลดล็อกรางวัลพรีเมียมได้เร็วขึ้นนะทุกคน 💖🥰\n\n🔗 ลิงก์สมัครจิ้มตรงนี้เลยน้าา: ${link}\n\n(ลิ้งก์คัดลอกไปเปิดในเบราว์เซอร์ได้เลยน้า หรือจะสแกน QR Code ในแผงควบคุมหลักก็ได้ค่า)\n\n---\n#JimmyBot #TelegramBot #บอทอัจฉริยะ #หารายได้เสริม #บอทกลุ่ม #สงกรานต์2026 #แคมเปญแจกโบนัส #หาแต้มแลกรางวัล #วัยรุ่นเทเลแกรม`;
+    }
+    if (tone === "professional") {
+      return `🏛️ 𝗖𝗮𝗺𝗽𝗮𝗶𝗴𝗻: ${name}\n\nขอเรียนเชิญผู้ที่สนใจทุกท่านเข้าร่วมแนะนำระบบตอบรับอัตโนมัติอัจฉริยะ เมื่อลงทะเบียนสำเร็จผ่านทางลิงก์แนะนำ ท่านจะได้รับโบนัสสะสมทันที +${points} แต้ม เพื่อแลกรับสิทธิ์ฟีเจอร์พรีเมียม\n\n📌 สามารถกดลงทะเบียนผ่านทางลิงก์ด้านล่างเพื่อเข้าร่วมกิจกรรม:\n🔗 ${link}\n\n#JimmyBot #TelegramBot #ระบบอัตโนมัติ #ระบบจัดการกลุ่ม`;
+    }
+    if (tone === "trendy") {
+      return `🌈 𝘾𝙖𝙢𝙥𝙖𝙞𝙜𝙣: ${name} 🌈\n\nบอกเลยแคมเปญนี้มีแต่ปังกับปังงง ชวนเพื่อนรับแต้มแบบตะโกน! 📣 ยิ่งเพื่อนสมัครผ่านลิงก์เราเยอะ ยิ่งได้แต้มเยอะ เอาไปแลกรางวัลกันแบบฟินๆ +${points} PTS ต่อคนกันไปเลยยย ✨💅\n\n🔗 แปะลิงก์ให้จิ้มละนะ: ${link}\n\n#JimmyBot #บอทเทเลแกรม #แคมเปญใหม่ #ตัวแม่ต้องแชร์ #ของมันต้องมี #แจกฟรี`;
+    }
+    return `✨ 𝘾𝙖𝙢𝙥𝙖𝙞𝙜𝙣: ${name} ✨\n\nบอกต่อสิ่งดีๆ แล้วมารับคะแนนสะสมแบบทวีคูณกันเถอะ! ชวนเพื่อนสมัครใช้งานบอทรับโบนัสทันที +${points} PTS ต่อคน ยิ่งแชร์เยอะ ยิ่งปลดล็อกรางวัลพรีเมียมได้เร็วขึ้นนะทุกคน 💖🥰\n\n🔗 ลิงก์สมัครจิ้มตรงนี้เลย: ${link}\n\n(ลิ้งก์แปะไว้ที่ Bio หรือก็อปปี้ไปเปิดในบราวเซอร์ได้เลยน้า)\n\n---\n#JimmyBot #TelegramBot #บอทอัจฉริยะ #หารายได้เสริม #บอทกลุ่ม #สงกรานต์2026 #แคมเปญแจกโบนัส`;
+  }
+
+  // Facebook (Default)
+  if (tone === "exciting") {
+    return `🔥 พิเศษสุดๆ ยิ่งแชร์ยิ่งได้! มาร่วมสนุกกับแคมเปญสุดร้อนแรง "${name}" 🎉\n\nเพียงคุณแชร์ลิงก์แนะนำนี้และมีเพื่อนมาสมัครใช้งานบอทอัจฉริยะ Jimmy Bot คุณจะได้รับคะแนนโบนัสสะสมทันที +${points} คะแนนต่อหนึ่งการแนะนำสำเร็จ! 🎁✨\n\nเอาใจสายแชร์สะสมแต้มให้ครบเพื่อปลดล็อกสิทธิ์คุยกับ AI Premium หรือของรางวัลสุดพิเศษอื่นๆ อีกมากมายแบบเรียลไทม์!\n\n👉 สมัครใช้งานและแชร์ลิงก์ต่อได้เลยที่นี่: ${link}\n\nแชร์ต่อเลยอย่ารอช้า โอกาสดีๆ ไม่ได้มีบ่อยๆ นะครับบ! 🚀📱\n\n#JimmyBot #บอทTelegram #ชวนเพื่อนแชร์แคมเปญ #หาเงินออนไลน์ #แคมเปญโบนัสสะสมแต้ม`;
+  }
+  if (tone === "professional") {
+    return `📢 ประชาสัมพันธ์แคมเปญเพื่อสังคมและสิทธิประโยชน์ของกลุ่มผู้ดูแลระบบ: "${name}"\n\nขอเรียนเชิญสมาชิกทุกท่านร่วมสนับสนุนแพลตฟอร์มบอทอัจฉริยะด้วยการแนะนำผู้ใช้งานใหม่ เมื่อมีผู้ลงทะเบียนผ่านลิงก์แนะนำของท่าน ระบบจะทำการบันทึกและโอนคะแนนโบนัสจำนวน +${points} คะแนน เข้าสู่ระบบของท่านโดยอัตโนมัติ เพื่อนำไปแลกรับของรางวัลพรีเมียม\n\n📌 ร่วมแคมเปญโดยสมัครใช้งานผ่านลิงก์ด้านล่างนี้:\n👉 ${link}\n\nขอขอบพระคุณทุกท่านที่ให้การสนับสนุนและร่วมสร้างชุมชนที่แข็งแกร่ง\n\n#JimmyBot #ระบบบริหารจัดการกลุ่ม #TelegramBot #แคมเปญแชร์โบนัส`;
+  }
+  if (tone === "trendy") {
+    return `🌟 แกร๊รรร! ดีต่อใจไม่ไหวแล้ววว แคมเปญสุดจึ้ง "${name}" เริ่มแล้วจ้าาา 🎉\n\nแค่แชร์ลิงก์ให้เพื่อนกดสมัครบอทอัจฉริยะสุดคิ้วท์ ก็รับแต้มโบนัสพิเศษฉ่ำๆ ไปเลย +${points} PTS ต่อคน! สะสมไว้เปิดใช้ฟีเจอร์ AI ตอบแชตสุดเก๋ได้แบบฟรีๆ เลยน้าาา 🥰💖\n\n👇 จิ้มลิงก์สมัครด่วนๆ เลยจ้า:\n🔗 ${link}\n\nชวนเพื่อนเข้าตี้มาแชร์รับแต้มกันด่วนเลยยย! 🚀💅\n\n#JimmyBot #บอทกรุ๊ป #บอทTelegram #สุ่มแจก #ชวนเพื่อนแชร์ #หาแต้มบอกต่อ`;
+  }
+  return `สวัสดีครับเพื่อนๆ! วันนี้ Jimmy Bot มีข่าวดีมาบอกกับแคมเปญสุดพิเศษ "${name}" 🌸\n\nเพียงใช้รหัสเชิญชวนหรือลิงก์ด้านล่างแนะนำเพื่อนมาสมัครบอทอัจฉริยะด้วยกัน รับคะแนนบวกเพิ่มฟรีทันที +${points} คะแนนต่อคนไปเลย แอดมินกระซิบเลยว่าแต้มสามารถสะสมไปแลกรับรางวัลและฟีเจอร์พรีเมียมอัปเกรดบอทได้ถาวรด้วยนะครับ!\n\n👉 ลิงก์เข้าร่วมสมัครบอท:\n🔗 ${link}\n\nชวนเพื่อนมาเล่นบอทดูแลกลุ่ม สะดวก ปลอดภัย คุยสนุกสุดๆ ไปเลยครับ! 💻🤖\n\n#JimmyBot #บอทอัจฉริยะ #บอทกลุ่มTelegram #แคมเปญแชร์โบนัส #บอทดูแลห้องแชต`;
+}
+
+// API: AI Caption Generator for Social Media Share
+app.post("/api/ai/generate-caption", async (req, res) => {
+  try {
+    const { campaignName, rewardPoints, inviteLink, platform, tone } = req.body;
+    if (!campaignName) {
+      return res.status(400).json({ error: "โปรดระบุชื่อแคมเปญ" });
+    }
+
+    const { geminiKey, openaiKey } = getKeys(req);
+    
+    const toneDescription = tone === "exciting" ? "ตื่นเต้น เร้าใจ น่าสนใจมาก มีลูกเล่นเยอะๆ ใส่พาดหัวที่สะดุดตาและน่าตื่นตาตื่นใจสุดๆ" 
+                          : tone === "professional" ? "สุภาพ เป็นทางการ น่าเชื่อถือ สั้นกระชับ สละสลวยเหมือนองค์กรชั้นนำเขียน"
+                          : tone === "trendy" ? "วัยรุ่น ยอดนิยม ใช้คำแสลงน่ารักๆ เช่น 'จึ้งมาก' 'ฉ่ำๆ' 'ตัวมารดา' ใช้ภาษาเป็นกันเองแบบสตรีททาสเตอร์ มีอีโมจิเก๋ๆ"
+                          : "เป็นมิตร น่าชวนคิดชวนอ่านทั่วไป เข้าใจง่าย คุยเป็นกันเองกับลูกค้า";
+
+    const systemInstruction = `คุณเป็นนักการตลาดดิจิทัลและ Copywriter มืออาชีพที่เชี่ยวชาญการเขียนคำโฆษณา (Captions) สำหรับโซเชียลมีเดียของไทย
+หน้าที่ของคุณคือเขียนแคปชั่นโปรโมตแคมเปญเพื่อดึงดูดผู้ใช้งานมาสมัครสมาชิกผ่านลิงก์ของผู้แนะนำ
+คุณต้องเขียนข้อความให้น่าสนใจสำหรับแพลตฟอร์ม ${platform || "ทั่วไป"} โดยเฉพาะ
+โดยจะต้องประกอบด้วย:
+1. หัวพาดข่าวเด็ดๆ น่าดึงดูดและสอดคล้องกับโทนเสียงที่เลือก
+2. อธิบายชื่อแคมเปญและรางวัลอย่างชัดเจน (เช่น ได้รับคะแนนโบนัสสะสมแต้ม)
+3. Call-to-Action (CTA) ที่กระตุ้นให้คลิกลิงก์
+4. ลิงก์แนะนำที่ถูกต้องเหมาะสม
+5. แฮชแท็ก (#Hashtags) ยอดนิยมและเฉพาะเจาะจง 3-5 คำ (เช่น #JimmyBot #บอทTelegram #หาแต้มแชร์แคมเปญ)
+
+ให้ตอบกลับเป็นรูปแบบ JSON ตามโครงสร้างต่อไปนี้เท่านั้น ห้ามอธิบายข้อความอื่นใดนอกเหนือจาก JSON:
+{
+  "caption": "เนื้อหาแคปชั่นที่แต่งขึ้นพร้อมเว้นวรรคและจัดบรรทัดอย่างสวยงามสไตล์แพลตฟอร์มนั้นๆ"
+}`;
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        caption: { type: Type.STRING, description: "เนื้อหาแคปชั่นที่แต่งขึ้นเรียบร้อยแล้ว" }
+      },
+      required: ["caption"]
+    };
+
+    const promptText = `ช่วยเขียนแคปชั่นสำหรับแชร์ลงแพลตฟอร์ม ${platform || "Facebook"} 
+ชื่อแคมเปญ: "${campaignName}"
+คะแนนที่จะได้รับเมื่อเพื่อนสมัครผ่านลิงก์: ${rewardPoints || 10} คะแนนต่อคน
+ลิงก์แนะนำของผู้ใช้: ${inviteLink || "https://t.me/jimmy_bot?start=123"}
+โทนเสียงที่ต้องการ: ${toneDescription}
+แฮชแท็กบังคับที่ห้ามลืม: #JimmyBot #บอทโทรเลข #แคมเปญแชร์รับโบนัส`;
+
+    if (geminiKey) {
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: promptText,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: responseSchema,
+          }
+        });
+
+        const resultJsonStr = response.text;
+        if (!resultJsonStr) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+        return res.json(JSON.parse(resultJsonStr.trim()));
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API generate-caption failed, checking fallback:", geminiErr);
+        const errMsg = geminiErr.message || "";
+        const isQuota = errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("429") || errMsg.includes("credits are depleted") || errMsg.includes("billing");
+        
+        const fallback = generateMockCaption(platform, campaignName, rewardPoints, inviteLink, tone);
+        if (isQuota) {
+          return res.json({ caption: `⚠️ [ออฟไลน์จำลอง: โควต้า API ของโครงการหลักหมดชั่วคราว]\n\n${fallback}` });
+        } else {
+          return res.json({ caption: `⚠️ [ออฟไลน์จำลอง: ระบบขัดข้อง (${errMsg.slice(0, 50)})]\n\n${fallback}` });
+        }
+      }
+    } else if (openaiKey) {
+      const openaiPrompt = `กรุณาตอบกลับในรูปแบบ JSON ตาม Schema นี้:\n${JSON.stringify(responseSchema, null, 2)}\n\nคำขอเขียนแคปชั่น: ${promptText}`;
+      const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
+      return res.json(JSON.parse(reply.trim()));
+    } else {
+      // Offline mode
+      console.log("ℹ️ generate-caption API: Offline simulation active.");
+      const fallback = generateMockCaption(platform, campaignName, rewardPoints, inviteLink, tone);
+      return res.json({ caption: fallback });
+    }
+  } catch (error: any) {
+    console.error("AI generate-caption error:", error);
+    res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการเจเนอเรตแคปชั่นด้วย AI" });
+  }
+});
+
+// Helper for generating custom mock sentiment and summary reports
+function generateMockAnalysis(messages: any[]) {
+  let positiveCount = 0;
+  let negativeCount = 0;
+  let neutralCount = 0;
+  
+  const keywordsPos = ["ดีมาก", "สุดยอด", "แจ่ม", "ขอบคุณ", "ผ่าน", "ได้แต้ม", "ง่าย", "เฉลยถูก", "ยินดี", "ถูกต้อง", "ชอบ", "ปัง", "รัก", "checkpoints", "เช็คแต้ม", "เช็กแต้ม"];
+  const keywordsNeg = ["ยาก", "ไม่ได้", "งง", "ช้า", "ค้าง", "พัง", "ติดขัด", "แก้หน่อย", "แบน", "สแปม", "ไม่ผ่าน", "เฉลยผิด"];
+  
+  if (messages && messages.length > 0) {
+    messages.forEach((m: any) => {
+      const txt = (m.text || "").toLowerCase();
+      let pos = false;
+      let neg = false;
+      keywordsPos.forEach(k => { if (txt.includes(k)) pos = true; });
+      keywordsNeg.forEach(k => { if (txt.includes(k)) neg = true; });
+      if (pos && !neg) positiveCount++;
+      else if (neg && !pos) negativeCount++;
+      else neutralCount++;
+    });
+  } else {
+    positiveCount = 5;
+    neutralCount = 3;
+    negativeCount = 1;
+  }
+  
+  const total = positiveCount + negativeCount + neutralCount || 1;
+  const posPct = Math.round((positiveCount / total) * 100);
+  const negPct = Math.round((negativeCount / total) * 100);
+  const neuPct = 100 - posPct - negPct;
+  
+  let label = "ผสมผสาน (Mixed)";
+  let rating = 3.5;
+  if (posPct > 70) {
+    label = "เชิงบวกสูงมาก (Highly Positive)";
+    rating = 4.8;
+  } else if (posPct > 50) {
+    label = "เชิงบวกดีเยี่ยม (Positive)";
+    rating = 4.2;
+  } else if (negPct > 40) {
+    label = "เชิงลบ/ต้องเฝ้าระวัง (Critical)";
+    rating = 2.1;
+  } else if (negPct > 20) {
+    label = "มีข้อร้องเรียนปานกลาง (Mixed with Feedback)";
+    rating = 3.0;
+  }
+  
+  return {
+    summary: `จากการวิเคราะห์ข้อความล่าสุดในห้องสนทนา (${messages.length} ข้อความ) สมาชิกส่วนใหญ่มีกระแสตอบรับเชิงบวกต่อแคมเปญ มีความกระตือรือร้นในการพิมพ์คำสั่งและหาเพื่อนเข้าร่วมกลุ่มเพื่อแชร์และสะสมแต้มสะสม รวมทั้งร่วมตอบภารกิจตอบคำถามกลุ่ม`,
+    sentiment: {
+      positive: posPct,
+      neutral: neuPct,
+      negative: negPct,
+      label: label
+    },
+    rating: parseFloat(rating.toFixed(1)),
+    topics: [
+      { topic: "การสะสมแต้มแชร์และชวนเพื่อนเข้าร่วมห้องแชต", count: Math.max(3, positiveCount), sentiment: "positive" },
+      { topic: "การตอบภารกิจควิซตรวจสอบการแชร์พิเศษ", count: Math.max(2, neutralCount), sentiment: "neutral" },
+      { topic: "ความรวดเร็วของการอัปเดตสถิติตารางสรุปและคะแนน", count: Math.max(1, positiveCount - 1), sentiment: "positive" },
+      { topic: "ข้อเสนอแนะในการปรับปรุงคำอธิบายกติกาแคมเปญให้เข้าใจง่ายขึ้น", count: Math.max(1, negativeCount), sentiment: "negative" }
+    ],
+    actionItems: [
+      "แอดมินควรจัดทำภาพอินโฟกราฟิกสั้นๆ อธิบายขั้นตอนการพิมพ์เฉลย",
+      "ขยายระยะเวลาแคมเปญหรือเพิ่มรางวัล Milestone บันไดขั้นถัดไปเพื่อรักษากระแสกระตุ้นสมาชิกกลุ่ม",
+      "พิจารณาจัดตารางเวลาบอทแชร์พิเศษเพิ่มเติมสำหรับการเช็คผู้เล่นที่สแปมแชร์ลิงก์ซ้ำ"
+    ]
+  };
+}
+
+// API: Analyze simulated chat history and generate summary / sentiment report
+app.post("/api/ai/analyze-group-chat", async (req, res) => {
+  try {
+    const { messages } = req.body;
+    if (!messages || !Array.isArray(messages)) {
+      return res.status(400).json({ error: "โปรดระบุรายการข้อความ (messages) เพื่อใช้วิเคราะห์" });
+    }
+
+    const { geminiKey, openaiKey } = getKeys(req);
+
+    const systemInstruction = `คุณคือระบบวิเคราะห์การตลาดอัจฉริยะ (AI Marketing Analyst) ของกลุ่มผู้พัฒนาบอท Telegram (Jimmy Bot)
+หน้าที่ของคุณคือรับประวัติข้อความการสนทนาล่าสุดของสมาชิกในกลุ่ม เพื่อ:
+1. เขียนบทสรุปโดยย่อ (summary) เป็นภาษาไทย สรุปกระแสตอบรับของสมาชิกในกลุ่มแชตต่อแคมเปญไวรัล
+2. คำนวณร้อยละสัดส่วนอารมณ์ความรู้สึกเชิงบวก เชิงลบ และเป็นกลาง (sentiment.positive, sentiment.negative, sentiment.neutral) โดยต้องรวมกันได้ 100 พร้อมระบุฉลากความเห็นโดยรวม (sentiment.label) เช่น "เชิงบวกสูงมาก", "ผสมผสาน", "ต้องปรับปรุงอย่างเร่งด่วน"
+3. ประเมินระดับความพอใจของกลุ่มแบบคะแนนเรตติ้ง (rating) ตั้งแต่ 1.0 ถึง 5.0 (ตัวเลขทศนิยม 1 ตำแหน่ง)
+4. แยกแยะหัวข้อที่มีการพูดคุยเยอะที่สุด (topics) เป็นอาร์เรย์ของอ็อบเจกต์ ซึ่งมีฟิลด์ topic, count (จำนวนครั้งที่คุยเรื่องนี้โดยประมาณ), sentiment (หนึ่งใน "positive", "neutral", "negative")
+5. แนะนำรายการสิ่งที่ผู้ดูแลระบบ (Admin Action Items) ควรทำ 3 ข้อในรูปแบบข้อความสั้นๆ
+
+ให้ตอบกลับเป็นรูปแบบ JSON ตามโครงสร้างต่อไปนี้เท่านั้น ห้ามอธิบายข้อความอื่นใดนอกเหนือจาก JSON:
+{
+  "summary": "บทสรุปประเด็นสำคัญ...",
+  "sentiment": {
+    "positive": 65,
+    "neutral": 25,
+    "negative": 10,
+    "label": "เชิงบวกสูง"
+  },
+  "rating": 4.5,
+  "topics": [
+    { "topic": "ชื่อหัวข้อ", "count": 5, "sentiment": "positive" }
+  ],
+  "actionItems": [
+    "สิ่งที่แอดมินควรทำข้อที่ 1",
+    "สิ่งที่แอดมินควรทำข้อที่ 2",
+    "สิ่งที่แอดมินควรทำข้อที่ 3"
+  ]
+}`;
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        summary: { type: Type.STRING, description: "บทสรุปประเด็นหลักและกระแสตอบรับโดยรวม" },
+        sentiment: {
+          type: Type.OBJECT,
+          properties: {
+            positive: { type: Type.INTEGER, description: "เปอร์เซ็นต์เชิงบวก" },
+            neutral: { type: Type.INTEGER, description: "เปอร์เซ็นต์ปานกลาง/เป็นกลาง" },
+            negative: { type: Type.INTEGER, description: "เปอร์เซ็นต์เชิงลบ" },
+            label: { type: Type.STRING, description: "ป้ายวิเคราะห์ความเห็นหลักภาษาไทย" }
+          },
+          required: ["positive", "neutral", "negative", "label"]
+        },
+        rating: { type: Type.NUMBER, description: "คะแนนเรตติ้งความพึงพอใจโดยรวม 1.0 - 5.0" },
+        topics: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              topic: { type: Type.STRING, description: "หัวข้อที่มีการสนทนาบ่อย" },
+              count: { type: Type.INTEGER, description: "ความถี่ของการเอ่ยถึง" },
+              sentiment: { type: Type.STRING, description: "ความรู้สึกของหัวข้อนี้ (positive/neutral/negative)" }
+            },
+            required: ["topic", "count", "sentiment"]
+          },
+          description: "รายการประเด็นที่มีการกล่าวถึงมากที่สุด"
+        },
+        actionItems: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "สิ่งที่ควรลงมือปฏิบัติปรับปรุงกระบวนการแนะนำ"
+        }
+      },
+      required: ["summary", "sentiment", "rating", "topics", "actionItems"]
+    };
+
+    const promptText = `ประวัติการสนทนาของกลุ่มแชตมีดังนี้:\n\n${messages.map((m: any) => `[${m.senderName || m.sender}]: ${m.text}`).join("\n")}\n\nช่วยวิเคราะห์และสรุปแนวโน้มเชิงลึกให้หน่อยครับ`;
+
+    if (geminiKey) {
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: promptText,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: responseSchema,
+          }
+        });
+
+        const resultJsonStr = response.text;
+        if (!resultJsonStr) throw new Error("โมเดลวิเคราะห์ขัดข้องหรือไม่ตอบสนอง");
+        return res.json(JSON.parse(resultJsonStr.trim()));
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API analyze-group-chat failed, using fallback:", geminiErr);
+        const fallbackReport = generateMockAnalysis(messages);
+        return res.json(fallbackReport);
+      }
+    } else if (openaiKey) {
+      try {
+        const openaiPrompt = `กรุณาตอบกลับในรูปแบบ JSON ตาม Schema นี้:\n${JSON.stringify(responseSchema, null, 2)}\n\nประวัติแชตกลุ่มวิเคราะห์: ${promptText}`;
+        const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
+        return res.json(JSON.parse(reply.trim()));
+      } catch (openAiErr) {
+        const fallbackReport = generateMockAnalysis(messages);
+        return res.json(fallbackReport);
+      }
+    } else {
+      console.log("ℹ️ analyze-group-chat API: Offline simulation active.");
+      const fallbackReport = generateMockAnalysis(messages);
+      return res.json(fallbackReport);
+    }
+  } catch (error: any) {
+    console.error("AI analyze-group-chat error:", error);
+    res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการประมวลผลข้อมูลแชตกลุ่ม" });
   }
 });
 
@@ -404,20 +746,26 @@ app.post("/api/ai/translate", async (req, res) => {
     };
 
     if (geminiKey) {
-      const aiClient = getGeminiClient(geminiKey);
-      const response = await aiClient.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: `กรุณาตรวจจับภาษาและแปลข้อความนี้เป็น "${targetLang}": "${text}"`,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: responseSchema,
-        }
-      });
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: `กรุณาตรวจจับภาษาและแปลข้อความนี้เป็น "${targetLang}": "${text}"`,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            responseSchema: responseSchema,
+          }
+        });
 
-      const resultJsonStr = response.text;
-      if (!resultJsonStr) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
-      return res.json(JSON.parse(resultJsonStr.trim()));
+        const resultJsonStr = response.text;
+        if (!resultJsonStr) throw new Error("โมเดลไม่ตอบสนองกรุณาลองใหม่อีกครั้ง");
+        return res.json(JSON.parse(resultJsonStr.trim()));
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API translate failed, checking fallback:", geminiErr);
+        const mockResult = mockTranslate(text);
+        return res.json(mockResult);
+      }
     } else if (openaiKey) {
       const openaiPrompt = `กรุณาตรวจสอบข้อความและส่ง JSON ตามสกีมา:\n${JSON.stringify(responseSchema, null, 2)}\n\nแปลข้อความนี้เป็น "${targetLang}": "${text}"`;
       const reply = await fetchOpenAI(openaiKey, [{ role: "user", content: openaiPrompt }], systemInstruction);
@@ -446,28 +794,41 @@ app.post("/api/ai/chat", async (req, res) => {
     const systemPrompt = config.botSettings?.aiPrompt || "You are a helpful Telegram Bot.";
 
     if (geminiKey) {
-      const aiClient = getGeminiClient(geminiKey);
-      const formattedHistory = (chatHistory || []).map((h: any) => {
-        return {
-          role: h.sender === "user" ? "user" : "model",
-          parts: [{ text: h.text }]
-        };
-      });
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const formattedHistory = (chatHistory || []).map((h: any) => {
+          return {
+            role: h.sender === "user" ? "user" : "model",
+            parts: [{ text: h.text }]
+          };
+        });
 
-      formattedHistory.push({
-        role: "user",
-        parts: [{ text: message }]
-      });
+        formattedHistory.push({
+          role: "user",
+          parts: [{ text: message }]
+        });
 
-      const response = await aiClient.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: formattedHistory,
-        config: {
-          systemInstruction: `${systemPrompt}\n\nคำแนะนำเพิ่มเติม: คุณกำลังจำลองตัวเองเป็นบอทชื่อ "${config.name || 'บอทอัจฉริยะ'}" บนหน้าต่างแชต Telegram โปรดตอบคำถามให้กระชับ เป็นมิตร ใช้ภาษาไทยที่เหมาะสม และใส่อีโมจิตามสมควร`,
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: formattedHistory,
+          config: {
+            systemInstruction: `${systemPrompt}\n\nคำแนะนำเพิ่มเติม: คุณกำลังจำลองตัวเองเป็นบอทชื่อ "${config.name || 'บอทอัจฉริยะ'}" บนหน้าต่างแชต Telegram โปรดตอบคำถามให้กระชับ เป็นมิตร ใช้ภาษาไทยที่เหมาะสม และใส่อีโมจิตามสมควร`,
+          }
+        });
+
+        return res.json({ reply: response.text || "ขออภัยด้วยครับ ดูเหมือนระบบขัดข้องไปครู่หนึ่ง" });
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API chat failed, checking fallback:", geminiErr);
+        const errMsg = geminiErr.message || "";
+        const isQuota = errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("429") || errMsg.includes("credits are depleted") || errMsg.includes("billing");
+        
+        const reply = mockChat(message, systemPrompt, config.name || "บอทอัจฉริยะ");
+        if (isQuota) {
+          return res.json({ reply: `⚠️ [โหมดจำลองออฟไลน์ - โควต้า API ของโครงการหลักหมดชั่วคราว]\n${reply}` });
+        } else {
+          return res.json({ reply: `⚠️ [โหมดจำลองออฟไลน์ - ระบบขัดข้อง: ${errMsg.slice(0, 100)}]\n${reply}` });
         }
-      });
-
-      return res.json({ reply: response.text || "ขออภัยด้วยครับ ดูเหมือนระบบขัดข้องไปครู่หนึ่ง" });
+      }
     } else if (openaiKey) {
       const formattedMessages = (chatHistory || []).map((h: any) => {
         return {
@@ -525,35 +886,41 @@ app.post("/api/ai/generate-avatar", async (req, res) => {
     const { geminiKey } = getKeys(req);
 
     if (geminiKey) {
-      const aiClient = getGeminiClient(geminiKey);
-      const response = await aiClient.models.generateContent({
-        model: "gemini-3.1-flash-lite-image",
-        contents: {
-          parts: [
-            {
-              text: `A clean, modern, high-quality, professional circle-friendly square logo avatar icon for a Telegram bot or business named/themed: "${prompt}". Minimalist, highly detailed vector, centered flat icon, studio lighting, beautiful color gradient background, 3D render style or clean material design.`,
-            },
-          ],
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: "1:1",
+      try {
+        const aiClient = getGeminiClient(geminiKey);
+        const response = await aiClient.models.generateContent({
+          model: "gemini-3.1-flash-lite-image",
+          contents: {
+            parts: [
+              {
+                text: `A clean, modern, high-quality, professional circle-friendly square logo avatar icon for a Telegram bot or business named/themed: "${prompt}". Minimalist, highly detailed vector, centered flat icon, studio lighting, beautiful color gradient background, 3D render style or clean material design.`,
+              },
+            ],
           },
-        },
-      });
+          config: {
+            imageConfig: {
+              aspectRatio: "1:1",
+            },
+          },
+        });
 
-      let imageUrl = "";
-      if (response.candidates?.[0]?.content?.parts) {
-        for (const part of response.candidates[0].content.parts) {
-          if (part.inlineData) {
-            imageUrl = `data:image/png;base64,${part.inlineData.data}`;
-            break;
+        let imageUrl = "";
+        if (response.candidates?.[0]?.content?.parts) {
+          for (const part of response.candidates[0].content.parts) {
+            if (part.inlineData) {
+              imageUrl = `data:image/png;base64,${part.inlineData.data}`;
+              break;
+            }
           }
         }
-      }
 
-      if (!imageUrl) throw new Error("โมเดลไม่ส่งข้อมูลรูปภาพกลับมา");
-      return res.json({ imageUrl });
+        if (!imageUrl) throw new Error("โมเดลไม่ส่งข้อมูลรูปภาพกลับมา");
+        return res.json({ imageUrl });
+      } catch (geminiErr: any) {
+        console.error("⚠️ Gemini API generate-avatar failed, checking fallback:", geminiErr);
+        const imageUrl = mockGenerateAvatar();
+        return res.json({ imageUrl });
+      }
     } else {
       // Offline fallback
       console.log("ℹ️ avatar API: Offline simulation active.");
@@ -563,6 +930,128 @@ app.post("/api/ai/generate-avatar", async (req, res) => {
   } catch (error: any) {
     console.error("AI generate avatar error:", error);
     res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการสร้างรูปภาพบอท" });
+  }
+});
+
+// API: Webhook Connectivity and Health Checker
+app.post("/api/webhook-health", async (req, res) => {
+  try {
+    const { webhookUrl, apiAuthToken } = req.body;
+    if (!webhookUrl) {
+      return res.status(400).json({ error: "โปรดระบุ Webhook URL ที่ต้องการทดสอบ" });
+    }
+
+    // Basic URL check
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(webhookUrl);
+    } catch (e) {
+      return res.json({
+        ok: false,
+        status: 0,
+        statusText: "Invalid URL",
+        latencyMs: 0,
+        error: "รูปแบบ URL ไม่ถูกต้อง (ต้องขึ้นต้นด้วย http:// หรือ https://)",
+        suggestion: "กรุณาใส่ URL ของเซิร์ฟเวอร์เว็บฮุกที่สมบูรณ์ เช่น https://mybot-server.com/webhook"
+      });
+    }
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "User-Agent": "TelegramBotWebhookProbe/1.0",
+    };
+
+    if (apiAuthToken) {
+      headers["Authorization"] = `Bearer ${apiAuthToken}`;
+      headers["X-Api-Key"] = apiAuthToken;
+    }
+
+    // Simulated Telegram Update Payload
+    const probePayload = {
+      update_id: 12345678,
+      message: {
+        message_id: 999,
+        from: {
+          id: 7777777,
+          is_bot: false,
+          first_name: "WebhookProbe",
+          last_name: "HealthChecker",
+          username: "tg_health_probe_bot",
+          language_code: "th"
+        },
+        chat: {
+          id: 7777777,
+          type: "private",
+          first_name: "WebhookProbe",
+          last_name: "HealthChecker",
+          username: "tg_health_probe_bot"
+        },
+        date: Math.floor(Date.now() / 1000),
+        text: "/start"
+      }
+    };
+
+    const startTime = Date.now();
+    let response;
+    
+    try {
+      // Use controller to set a timeout for the fetch (e.g., 6 seconds)
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+      response = await fetch(webhookUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(probePayload),
+        signal: controller.signal
+      });
+      
+      clearTimeout(timeoutId);
+    } catch (fetchErr: any) {
+      const latencyMs = Date.now() - startTime;
+      let errMsg = fetchErr.message || "ไม่สามารถเชื่อมต่อไปยังปลายทางได้";
+      let suggestion = "ตรวจสอบว่าอินเทอร์เน็ตเซิร์ฟเวอร์ของคุณออนไลน์อยู่ และไม่มี Firewall หรือ Cloudflare บล็อกไอพี";
+      if (fetchErr.name === "AbortError") {
+        errMsg = "หมดเวลารอการตอบกลับ (Timeout) เกิน 6 วินาที";
+        suggestion = "เซิร์ฟเวอร์ใช้เวลาประมวลผลนานเกินไป โปรดปรับปรุงประสิทธิภาพหรือตอบกลับแบบอะซิงโครนัส";
+      }
+      return res.json({
+        ok: false,
+        status: 0,
+        statusText: fetchErr.name || "Network Error",
+        latencyMs,
+        error: errMsg,
+        suggestion
+      });
+    }
+
+    const latencyMs = Date.now() - startTime;
+    const isOk = response.ok;
+    
+    let suggestion = "ยินดีด้วย! เว็บฮุกเว็บแอปพลิเคชันตอบรับได้อย่างถูกต้องและพร้อมใช้งานสำหรับการรับส่งข้อมูล Telegram Bot จริง";
+    if (!isOk) {
+      if (response.status === 404) {
+        suggestion = "เกิดข้อผิดพลาด 404 Not Found โปรดตรวจสอบความถูกต้องของ Path และ Endpoint บนเซิร์ฟเวอร์ของคุณ";
+      } else if (response.status === 405) {
+        suggestion = "เว็บฮุกระบุ 405 Method Not Allowed โปรดตรวจสอบให้มั่นใจว่า Endpoint ของคุณรองรับคำขอประเภท POST เท่านั้น";
+      } else if (response.status === 500) {
+        suggestion = "เซิร์ฟเวอร์ของคุณส่งคืนข้อผิดพลาดภายใน (Internal Server Error 500) โปรดตรวจสอบ Error Logs ฝั่ง Backend ของคุณ";
+      } else {
+        suggestion = "เซิร์ฟเวอร์ปลายทางตอบกลับข้อผิดพลาดของแอปพลิเคชัน โปรดตรวจสอบสิทธิ์การเข้าถึงหรือ Authentication Token";
+      }
+    }
+
+    return res.json({
+      ok: isOk,
+      status: response.status,
+      statusText: response.statusText,
+      latencyMs,
+      error: isOk ? null : `ปลายทางตอบกลับมาด้วยรหัสสถานะ HTTP ${response.status}`,
+      suggestion
+    });
+  } catch (error: any) {
+    console.error("Webhook health check error:", error);
+    res.status(500).json({ error: error.message || "เกิดข้อผิดพลาดในการตรวจสอบเว็บฮุก" });
   }
 });
 
